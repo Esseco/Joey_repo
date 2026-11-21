@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlip-kit"
+version = "0.1.0"
+description = "Unified MLIP toolkit: active learning (featurizers, QBC, samplers, generators), calculators, relaxation, NEB, MD, MSD/DXR transport, and screening."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "scikit-learn>=1.3",
+    "ase>=3.22",
+    "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+mace = ["mace-torch>=0.3.10"]
+chgnet = ["chgnet>=0.3.8", "pymatgen>=2024.1"]
+m3gnet = ["maml>=2024.1", "m3gnet>=0.2.4", "pymatgen>=2024.1"]
+struct = ["mat-core>=0.1.0"]
+test = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["mlip_kit*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --import-mode=importlib"
