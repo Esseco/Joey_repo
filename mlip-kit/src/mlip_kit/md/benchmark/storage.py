@@ -88,8 +88,10 @@ def identity(config):
         sources.add(reference)
     root = Path(__file__).parent
     sources.update(str(p) for p in root.glob("*.py"))
-    sources.update(str(root.parent / name) for name in
-                   ("MLIP_Relax.py", "md.py", "_md_support.py", "calculators.py", "model_config.py", "nep.py"))
+    sources.update(str(root.parent / name) for name in (
+        "relax/MLIP_Relax.py", "dynamics/md.py", "dynamics/_md_support.py",
+        "calculators.py", "model_config.py", "nep.py",
+    ))
     document = dict(config=config, sha256={p: source_hash(p) for p in sorted(sources)})
     document["fingerprint"] = hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
     return document
@@ -116,7 +118,9 @@ def environment():
     """Record environment and GPU inventory without requiring torch on CPU."""
     packages = {}
     for name in ("ase", "numpy", "scipy", "pymatgen", "matplotlib", "PyYAML", "torch",
-                 "mace-torch", "sevenn", "orb-models", "chgnet", "calorine",
+                 "mace-torch", "e3nn", "symmetrix", "cuequivariance", "cuequivariance-torch",
+                 "cuequivariance-ops-cu12", "cuequivariance-ops-torch-cu12",
+                 "sevenn", "orb-models", "chgnet", "calorine",
                  "tensorpotential", "mattersim", "nequip"):
         try:
             packages[name] = version(name)

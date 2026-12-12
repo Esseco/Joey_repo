@@ -67,6 +67,7 @@ def write_summary(root, metadata, result):
     """Update a scalar summary; publish final structure/MSD after integration."""
     report = result.last_check
     fit = None if report is None else report.transport
+    upper_bounds = None if report is None else report.zero_hop_upper_bounds
     output = root / "results"
     output.mkdir(exist_ok=True)
     if result.status != "running" and result.check_reports:
@@ -92,6 +93,9 @@ def write_summary(root, metadata, result):
         mobility_status=None if report is None else report.mobility_status,
         diffusion_cm2_s=None if fit is None else fit.diffusion_cm2_s,
         conductivity_NE_S_cm=None if fit is None else fit.conductivity_NE_S_cm,
+        zero_hop_confidence_level=None if upper_bounds is None else upper_bounds.confidence_level,
+        zero_hop_diffusion_upper_cm2_s=None if upper_bounds is None else upper_bounds.diffusion_upper_cm2_s,
+        zero_hop_conductivity_NE_upper_S_cm=None if upper_bounds is None else upper_bounds.conductivity_NE_upper_S_cm,
         r_squared=None if fit is None else fit.r_squared,
         fit_start_ps=None if fit is None else fit.fit_start_ps,
         fit_end_ps=None if fit is None else fit.fit_end_ps,
@@ -110,6 +114,7 @@ def write_summary(root, metadata, result):
         check_history=relative(root / "summary.csv"),
         full_state=relative(root / "run.json"),
     )
-    save_json({**row, "files": paths, "trajectory_archive": metadata.get("trajectory_archive")},
+    save_json({**row, "zero_hop_upper_bounds": upper_bounds,
+               "files": paths, "trajectory_archive": metadata.get("trajectory_archive")},
               output / "summary.json", overwrite=True)
     save_csv([row], output / "summary.csv", overwrite=True)

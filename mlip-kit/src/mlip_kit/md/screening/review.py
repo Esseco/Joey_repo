@@ -8,7 +8,7 @@ from mlip_kit.md.dynamics import DiffusionResult, MSDResult, ValidationResult
 from mlip_kit.md.transport import ThermodynamicSummary
 
 if TYPE_CHECKING:
-    from mlip_kit.md.dynamics import JumpResult, UncertaintyResult
+    from mlip_kit.md.transport import JumpResult, UncertaintyResult
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,23 @@ class Decision:
             raise ValueError("Review decisions require a reason")
 
 
+@dataclass(frozen=True)
+class ZeroHopUpperBounds:
+    """One-sided bounds for independent Poisson hops and Nernst–Einstein transport."""
+
+    diffusion_upper_cm2_s: float
+    conductivity_NE_upper_S_cm: float
+    observation_time_ps: float
+    mapped_ion_time_ps: float
+    n_mobile_atoms: int
+    hop_distance_A: float
+    volume_A3: float
+    temperature_K: float
+    ion_charge: float
+    dimensions: int
+    confidence_level: float = 0.95
+
+
 @dataclass
 class CheckReport:
     index: int
@@ -49,3 +66,4 @@ class CheckReport:
     mobility_status: str = "not_evaluated"
     framework_status: str = "not_evaluated"
     stability_metrics: dict = field(default_factory=dict)
+    zero_hop_upper_bounds: ZeroHopUpperBounds | None = None

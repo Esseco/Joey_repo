@@ -1,6 +1,8 @@
-"""python -m Process_MLIP.benchmark {speed,ehull,validate} CONFIG.yaml."""
+"""python -m mlip_kit.md.benchmark {speed,ehull,validate} CONFIG.yaml."""
 import argparse
+import gc
 import json
+import sys
 
 from .config import load_config
 
@@ -24,5 +26,19 @@ def main(argv=None):
         parser.exit(2, f"{type(exc).__name__}: {exc}\n")
 
 
+def _run_cli():
+    try:
+        exit_code = main()
+    finally:
+        # A dedicated CLI process can release its Kokkos runtime after all models.
+        symmetrix = sys.modules.get("symmetrix")
+        is_initialized = getattr(symmetrix, "_kokkos_is_initialized", None)
+        finalize = getattr(symmetrix, "_finalize_kokkos", None)
+        if is_initialized is not None and finalize is not None and is_initialized():
+            gc.collect()
+            finalize()
+    raise SystemExit(exit_code)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    _run_cli()

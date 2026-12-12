@@ -126,8 +126,8 @@ def create_sevennet_calculator(model="7net-omni", *, device="cpu", modal="mpa",
     if isinstance(model, Path) or not named_model:
         if not Path(model).is_file():
             raise FileNotFoundError(f"SevenNet checkpoint not found: {model}")
-    if not isinstance(modal, str) or not modal.strip():
-        raise ValueError("SevenNet-Omni requires an explicit nonempty modal")
+    if modal is not None and (not isinstance(modal, str) or not modal.strip()):
+        raise ValueError("SevenNet modal must be a nonempty string or None")
     with _e3nn_import_context():
         from sevenn.calculator import SevenNetCalculator
     if enable_flash and "enable_flash" not in inspect.signature(SevenNetCalculator).parameters:
@@ -157,12 +157,16 @@ def create_chgnet_calculator(model_path=None, *, device="cuda", model_name="0.3.
 
 def create_orb_calculator(model_path=None, *, device="cuda",
                            model_name="orb-v3-conservative-inf-omat",
-                           precision="float32-highest", compile=True):
+                           precision="float32-highest", compile=True,
+                           retain_confidence=False):
     """Load an ORB pretrained architecture, optionally with local weights.
 
     Supports the official model+adapter API and the older model-only API.
-    model_path must match model_name's architecture. No fallback model is used.
+    model_path must match model_name's architecture. Set retain_confidence=True
+    to keep the model's per-atom confidence probabilities in calc.results.
     """
+    if type(retain_confidence) is not bool:
+        raise TypeError("retain_confidence must be bool")
     if model_path is not None and not Path(model_path).is_file():
         raise FileNotFoundError(f"ORB weights not found: {model_path}")
     from orb_models.forcefield import pretrained
@@ -176,9 +180,23 @@ def create_orb_calculator(model_path=None, *, device="cuda",
     if isinstance(loaded, tuple):
         from orb_models.forcefield.inference.calculator import ORBCalculator
         model, adapter = loaded
-        return ORBCalculator(model, atoms_adapter=adapter, device=device)
-    from orb_models.forcefield.calculator import ORBCalculator
-    return ORBCalculator(loaded, device=device)
+        options = {"atoms_adapter": adapter}
+    else:
+        from orb_models.forcefield.calculator import ORBCalculator
+        model, options = loaded, {}
+
+    if retain_confidence:
+        return ORBCalculator(model, device=device, **options)
+
+    class ORBCalculatorWithoutConfidence(ORBCalculator):
+        def calculate(self, *args, **kwargs):
+            super().calculate(*args, **kwargs)
+            self.results.pop("confidence", None)
+
+    calculator = ORBCalculatorWithoutConfidence(model, device=device, **options)
+    calculator.implemented_properties = [prop for prop in calculator.implemented_properties
+                                         if prop != "confidence"]
+    return calculator
 
 
 def create_mlip_calculator(model="mace-mh1"):

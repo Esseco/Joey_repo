@@ -19,9 +19,12 @@ from .positions import read_positions
 
 @dataclass
 class UncertaintyResult:
-    """Equal-tailed posterior intervals; estimated does not mean converged.
+    """Native MSD estimates and equal-tailed diffusion posterior intervals.
 
     n_posterior counts retained walker samples, not independent samples.
+    The MSD arrays share kinisi's actual lag grid, with None for unavailable
+    pointwise variances. The diffusion variance is the second central moment
+    of the retained D posterior samples in (cm²/s)².
     The NE interval propagates the D posterior with fixed N/V, T and charge;
     it excludes their uncertainty, collective correlations and model error.
     """
@@ -44,6 +47,10 @@ class UncertaintyResult:
     relative_half_width: float | None = None
     n_posterior: int = 0
     diagnostics: list[str] = field(default_factory=list)
+    msd_lag_times_ps: list[float] = field(default_factory=list)
+    msd_A2: list[float] = field(default_factory=list)
+    msd_variance_A4: list[float | None] = field(default_factory=list)
+    diffusion_variance_cm4_s2: float | None = None
 
 
 def _load_kinisi():
@@ -188,8 +195,16 @@ def analyze_diffusion_uncertainty(
             native = np.asarray(sc.to_unit(analyzer.trajectory.disp, unit="angstrom").values)
             if native.shape != positions.shape or not np.allclose(native, positions - positions[0], rtol=1e-8, atol=1e-7):
                 raise ValueError("Kinisi periodic reconstruction differs from continuous input; save frames more frequently or inspect the cell")
-            native_msd = np.asarray(analyzer.msd.values)
-            if not np.isfinite(native_msd).all() or np.ptp(native_msd) == 0:
+            msd = sc.to_unit(analyzer.msd, unit="angstrom^2")
+            native_msd = np.asarray(msd.values)
+            if native_msd.size and np.isfinite(native_msd).all():
+                result.msd_lag_times_ps = sc.to_unit(analyzer.dt, unit="ps").values.tolist()
+                result.msd_A2 = native_msd.tolist()
+                result.msd_variance_A4 = (
+                    [None] * native_msd.size if msd.variances is None else
+                    [float(value) if isfinite(value) and value >= 0 else None for value in msd.variances]
+                )
+            if not result.msd_A2 or np.ptp(native_msd) == 0:
                 result.status = "unresolved"
                 result.diagnostics.append("Native MSD is non-finite or flat; no posterior diffusion estimate was computed.")
                 return result
@@ -226,6 +241,7 @@ def analyze_diffusion_uncertainty(
         result.diagnostics.append("Posterior diffusion median is nonpositive; relative interval width is undefined.")
         return result
     result.diffusion_lower_cm2_s, result.diffusion_median_cm2_s, result.diffusion_upper_cm2_s = low, median, high
+    result.diffusion_variance_cm4_s2 = float(np.var(d_samples))
     s_low, s_median, s_high = (float(value) for value in np.quantile(s_samples, [tail, 0.5, 1 - tail]))
     result.conductivity_NE_lower_S_cm = s_low
     result.conductivity_NE_median_S_cm = s_median

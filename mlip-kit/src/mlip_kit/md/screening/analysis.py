@@ -8,10 +8,12 @@ from mlip_kit.md.transport import calculate_msd, fit_diffusion, summarize_md_log
 from .config import ScreeningConfig
 from .review import CheckReport
 from .stability import assess_framework
+from .stopping import TransportStopper
 
 
 def analyze_check(event: dict, config: ScreeningConfig, index: int, *, reference_sites=None,
-                  stop_on_instability: bool = False) -> CheckReport:
+                  stop_on_instability: bool = False,
+                  zero_hop_stopper: TransportStopper | None = None) -> CheckReport:
     """Framework uses the latest check window; transport excludes the precheck.
 
     Only the backend's explicit insufficient-MSD-data error is recoverable.
@@ -51,11 +53,12 @@ def analyze_check(event: dict, config: ScreeningConfig, index: int, *, reference
 
     first_production_frame = config.steps(config.precheck_ps) // config.trajectory_interval
     # Short integration examples need no expensive/backend-dependent jump analysis.
-    jump_minimum = config.stop_criteria.no_jump_stop_ps if config.stop_criteria is not None else config.check_interval_ps
-    if config.jump_analysis and report.production_time_ps >= jump_minimum:
+    jump_minimum_steps = (config.zero_hop_check_steps if config.stop_criteria is not None
+                          else config.steps(config.check_interval_ps))
+    if config.jump_analysis and jump_minimum_steps is not None and production_steps >= jump_minimum_steps:
         if reference_sites is None:
             raise ValueError("reference_sites is required for workflow GEMDAT jump analysis")
-        from mlip_kit.md.dynamics import analyze_jumps
+        from mlip_kit.md.transport import analyze_jumps
         with Trajectory(str(event["trajectory_file"]), "r") as frames:
             report.jumps = analyze_jumps(
                 islice(frames, first_production_frame, end_frame), species=config.mobile_species,
@@ -63,6 +66,13 @@ def analyze_check(event: dict, config: ScreeningConfig, index: int, *, reference
                 site_radius_A=config.jump_site_radius_A, min_residence_ps=config.jump_min_residence_ps,
                 site_inner_fraction=config.jump_site_inner_fraction,
             )
+        if zero_hop_stopper is not None:
+            zero_hop_stopper.check_zero_hops(
+                report, volume_A3=reference_sites.get_volume(), temperature_K=config.temperature_K,
+                ion_charge=config.ion_charge, dimensions=len(config.axes),
+            )
+            if report.zero_hop_upper_bounds is not None:
+                return report
 
     with Trajectory(str(event["trajectory_file"]), "r") as frames:
         try:

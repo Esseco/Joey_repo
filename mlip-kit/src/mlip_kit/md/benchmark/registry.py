@@ -49,6 +49,16 @@ def _mattersim(config):
     return MatterSimCalculator(load_path=str(path), device=config["device"], **options)
 
 
+def _fairchem_omat(config):
+    from fairchem.core import OCPCalculator
+
+    device = config["device"]
+    if device not in ("cpu", "cuda"):
+        raise ValueError("Use CUDA_VISIBLE_DEVICES to select the GPU for FairChem 1.x")
+    return OCPCalculator(checkpoint_path=config["parameters"]["model_path"],
+                         cpu=device == "cpu")
+
+
 def _grace(config):
     import tensorflow as tf
     from tensorpotential.calculator import TPCalculator
@@ -101,3 +111,5 @@ register_model("emt", _emt)
 register_model("mattersim", _mattersim)
 register_model("grace", _grace)
 register_model("nequip", _nequip)
+register_model("eqv2", _fairchem_omat)
+register_model("esen", _fairchem_omat)

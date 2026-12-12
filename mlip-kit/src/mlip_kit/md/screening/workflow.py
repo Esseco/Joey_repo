@@ -38,6 +38,7 @@ class WorkflowResult:
 def _summary(report: CheckReport) -> dict:
     transport = report.transport
     interval = report.uncertainty
+    upper_bounds = report.zero_hop_upper_bounds
     return dict(
         check_index=report.index, phase=report.phase, total_time_ps=report.total_time_ps,
         production_time_ps=report.production_time_ps,
@@ -53,6 +54,9 @@ def _summary(report: CheckReport) -> dict:
         transport_status=report.transport_status,
         diffusion_cm2_s=None if transport is None else transport.diffusion_cm2_s,
         conductivity_NE_S_cm=None if transport is None else transport.conductivity_NE_S_cm,
+        zero_hop_confidence_level=None if upper_bounds is None else upper_bounds.confidence_level,
+        zero_hop_diffusion_upper_cm2_s=None if upper_bounds is None else upper_bounds.diffusion_upper_cm2_s,
+        zero_hop_conductivity_NE_upper_S_cm=None if upper_bounds is None else upper_bounds.conductivity_NE_upper_S_cm,
         r_squared=None if transport is None else transport.r_squared,
         msd_at_fit_end_A2=report.stop_metrics.get("msd_at_fit_end_A2"),
         msd_threshold_A2=report.stop_metrics.get("msd_threshold_A2"),
@@ -61,6 +65,7 @@ def _summary(report: CheckReport) -> dict:
         kinisi_diffusion_median_cm2_s=None if interval is None else interval.diffusion_median_cm2_s,
         kinisi_diffusion_lower_cm2_s=None if interval is None else interval.diffusion_lower_cm2_s,
         kinisi_diffusion_upper_cm2_s=None if interval is None else interval.diffusion_upper_cm2_s,
+        kinisi_diffusion_variance_cm4_s2=None if interval is None else interval.diffusion_variance_cm4_s2,
         kinisi_conductivity_NE_median_S_cm=None if interval is None else interval.conductivity_NE_median_S_cm,
         kinisi_conductivity_NE_lower_S_cm=None if interval is None else interval.conductivity_NE_lower_S_cm,
         kinisi_conductivity_NE_upper_S_cm=None if interval is None else interval.conductivity_NE_upper_S_cm,
@@ -70,7 +75,7 @@ def _summary(report: CheckReport) -> dict:
 
 
 def _estimate_uncertainty(event: dict, config: ScreeningConfig, report: CheckReport):
-    from mlip_kit.md.dynamics import analyze_diffusion_uncertainty
+    from mlip_kit.md.transport import analyze_diffusion_uncertainty
 
     fit = report.transport
     with Trajectory(str(event["trajectory_file"]), "r") as frames:
@@ -97,7 +102,7 @@ def run_screening(
     stop_criteria=None with no reviewer restores record-only budget runs.
     reference_sites must supply all mobile sites (including vacancies) in
     the INPUT cell; the same supercell matrix is applied to both inputs.
-    Optional kinisi runs once after an accept decision; it does not gate it.
+    A confirmed zero-hop review reports upper bounds. Optional kinisi runs after acceptance of an MSD fit.
     Exceptions are recorded and re-raised. This API does not resume a run.
     """
     if reviewer is not None and not callable(reviewer):
@@ -172,18 +177,12 @@ def run_screening(
                 source="user_override" if config.hop_distance_A is not None else "reference_mobile_sites",
                 limitation="Geometric proxy only; vacancies and allowed migration paths are not inferred.")
             active_reviewer = TransportStopper(hop_distance_A=distance, criteria=config.stop_criteria)
-        jump_minimum = config.stop_criteria.no_jump_stop_ps if config.stop_criteria is not None else config.check_interval_ps
-        if config.jump_analysis and config.max_production_ps >= jump_minimum:
+        jump_check_steps = config.zero_hop_check_steps
+        if config.jump_analysis and (jump_check_steps is not None or config.stop_criteria is None):
             metadata["stage"] = "checking_jump_backend"
             persist()
-            from mlip_kit.md.dynamics import check_jump_backend
+            from mlip_kit.md.transport import check_jump_backend
             check_jump_backend()
-        if config.uncertainty_on_stop:
-            # Fail before spending MD time if the explicitly requested backend is unavailable.
-            metadata["stage"] = "checking_uncertainty_backend"
-            persist()
-            from mlip_kit.md.dynamics import check_uncertainty_backend
-            check_uncertainty_backend()
         if calculator is None:
             metadata["model_path"] = str(model_path_for_config(config))
             metadata["stage"] = "loading_model"
@@ -238,14 +237,19 @@ def run_screening(
         def on_segment(event: dict) -> bool:
             elapsed = event["steps_completed"]
             initial = config.steps(config.precheck_ps)
-            if elapsed < initial or (elapsed - initial) % config.steps(config.check_interval_ps):
+            production_steps = elapsed - initial
+            if production_steps < 0 or (
+                production_steps % config.steps(config.check_interval_ps)
+                and production_steps != jump_check_steps
+            ):
                 return False
             metadata["stage"] = "analyzing"
             metadata["elapsed_time_ps"] = elapsed * config.timestep_fs / 1000
             metadata["phase"] = "precheck" if elapsed == initial else "production"
             persist()
             report = analyze_check(event, config, len(result.check_reports), reference_sites=sites,
-                                   stop_on_instability=automatic_review)
+                                   stop_on_instability=automatic_review,
+                                   zero_hop_stopper=active_reviewer if automatic_review else None)
             unstable = assess_framework(report, config.framework_criteria)
             directory = root / "checks" / f"{report.index:03d}_{report.phase}"
             path = save_json(report, directory / "report.json")
@@ -279,6 +283,8 @@ def run_screening(
                 result.status = ("heuristic_ready" if automatic_review else "accepted") if decision.action == "accept" else "needs_review"
                 if automatic_review and unstable:
                     result.status = "framework_unstable"
+                elif report.zero_hop_upper_bounds is not None:
+                    result.status = "zero_hops_upper_bound"
             metadata["stage"] = "md"
             persist()
             return decision.action != "continue"

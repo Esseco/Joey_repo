@@ -1,6 +1,6 @@
 """Small, explicit configuration. Durations are ps; output intervals are steps."""
 from dataclasses import dataclass, field
-from math import gcd, isfinite
+from math import ceil, gcd, isfinite
 from numbers import Integral, Real
 from pathlib import Path
 
@@ -185,7 +185,17 @@ class ScreeningConfig:
         return self.timestep_fs * self.trajectory_interval / 1000
 
     @property
+    def zero_hop_check_steps(self) -> int | None:
+        if not self.jump_analysis or self.stop_criteria is None:
+            return None
+        frames = ceil(self.stop_criteria.no_jump_stop_ps / self.frame_interval_ps - 1e-10)
+        steps = max(1, frames) * self.trajectory_interval
+        return steps if steps <= self.steps(self.max_production_ps) else None
+
+    @property
     def backend_segment_ps(self) -> float:
-        """Align a 5 ps precheck and 10 ps production checks without a reset."""
+        """Align the precheck, regular reviews, and zero-hop review without a reset."""
         steps = gcd(self.steps(self.precheck_ps), self.steps(self.check_interval_ps))
+        if self.zero_hop_check_steps is not None:
+            steps = gcd(steps, self.zero_hop_check_steps)
         return steps * self.timestep_fs / 1000

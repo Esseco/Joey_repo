@@ -6,8 +6,11 @@ from ase.calculators.loggingcalc import LoggingCalculator
 from ase.io import write
 import numpy as np
 
-from ..MLIP_Relax import MLIPRelaxer
-from ..md import run_md
+from ..dynamics import run_md
+from ..relax import MLIPRelaxer
+
+
+_FORCE_COUNT_DEFINITION = "ASE_logging_wrapper_force_requests_may_use_backend_cache"
 
 
 class Measurement:
@@ -81,7 +84,7 @@ def warmup(atoms, calculator, device):
 
 
 def relax(atoms, calculator, directory, parameters, device):
-    """Full-cell LBFGS; count uncached ASE force requests, save final structure."""
+    """Full-cell LBFGS; count requests handled by the ASE logging wrapper."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     calculator.reset()
@@ -96,15 +99,17 @@ def relax(atoms, calculator, directory, parameters, device):
                                                      log_file=str(directory / "relax.log"))
     except Exception as exc:
         # The runner persists this diagnostic alongside partial trajectory/logs.
-        exc.benchmark_measurement = dict(meter.result,
-            force_evaluations=sum(len(values) for values in logged.fmax.values()))
+        exc.benchmark_measurement = dict(
+            meter.result, force_evaluations=sum(len(values) for values in logged.fmax.values()),
+            force_count_definition=_FORCE_COUNT_DEFINITION,
+        )
         raise
     final_path = directory / "final.extxyz"
     write(final_path, relaxed)
     return dict(meter.result, converged=result["optimizer_converged"],
                 optimization_steps=result["relax_steps_used"],
                 force_evaluations=sum(len(values) for values in logged.fmax.values()),
-                force_count_definition="uncached_ASE_force_requests_not_internal_network_passes",
+                force_count_definition=_FORCE_COUNT_DEFINITION,
                 max_force_eV_per_A=result["force_max_ev_per_angstrom"],
                 energy_eV=float(result["energy"]), energy_eV_per_atom=float(result["energy_per_atom"]),
                 natoms=len(relaxed), composition=relaxed.get_chemical_symbols(),
@@ -129,6 +134,8 @@ def molecular_dynamics(atoms, calculator, directory, parameters, device, seed):
         details["elapsed_seconds"] = None
         exc.benchmark_measurement = details
         raise
+    # This wrapper returns metrics only, so the final geometry need not retain a calculator.
+    result["final_atoms"].calc = None
     # Existing run_md synchronizes immediately around dyn.run; setup/probes/export excluded.
     duration = result["steps_completed"] / result["steps_per_second"]
     return dict(meter.result, elapsed_seconds=duration,

@@ -11,7 +11,7 @@ def speed_plots(rows, root, stage):
     metrics = [("elapsed_seconds", "Elapsed time (s)"),
                ("peak_gpu_allocated_MiB", "Peak CUDA allocated memory (MiB)")]
     metrics += ([("optimization_steps", "Optimization steps"),
-                 ("force_evaluations", "Force evaluations")]
+                 ("force_evaluations", "ASE force requests")]
                 if stage == "relax" else [("steps_per_second", "MD steps / s")])
     for key, label in metrics:
         path = Path(root) / f"{stage}_{key}.png"

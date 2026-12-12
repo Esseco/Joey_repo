@@ -15,7 +15,7 @@ _PRESETS = {
     "chgnet": dict(type="chgnet", model_path=None, model_name="0.3.0", device="cuda"),
     "orb-v3": dict(type="orb", model_path=None,
                    model_name="orb-v3-conservative-inf-omat", device="cuda",
-                   precision="float32-highest", compile=True),
+                   precision="float32-highest", compile=True, retain_confidence=False),
     "nep": dict(type="nep", model_path=None, backend="cpu",
                  gpumd_command=None, directory=None),
 }
@@ -44,7 +44,8 @@ def model_config(preset="mace-mh1", **overrides):
     result.update(deepcopy(overrides))
     if isinstance(result["model_path"], Path):
         result["model_path"] = str(result["model_path"])
-    for key in ("enable_cueq", "enable_symmetrix", "symmetrix_use_kokkos", "enable_flash", "compile"):
+    for key in ("enable_cueq", "enable_symmetrix", "symmetrix_use_kokkos", "enable_flash", "compile",
+                "retain_confidence"):
         if key in result and type(result[key]) is not bool:
             raise TypeError(f"{key} must be bool")
     if "device" in result and (not isinstance(result["device"], str) or not result["device"]):
@@ -75,9 +76,13 @@ def model_config(preset="mace-mh1", **overrides):
     else:
         if not isinstance(result["model_name"], str) or not result["model_name"]:
             raise ValueError("model_name must be a nonempty string")
-    if result["type"] == "sevennet" and (
-            not isinstance(result["modal"], str) or not result["modal"].strip()):
-        raise ValueError("SevenNet requires a nonempty modal")
+    if result["type"] == "sevennet":
+        modal = result["modal"]
+        if modal is None:
+            if not result["model_name"].startswith(("7net-nano-", "sevennet-nano-")):
+                raise ValueError("SevenNet requires a nonempty modal except for Nano")
+        elif not isinstance(modal, str) or not modal.strip():
+            raise ValueError("SevenNet requires a nonempty modal")
     if result["type"] == "orb" and result["precision"] not in (
             "float32-high", "float32-highest", "float64"):
         raise ValueError("Unsupported ORB precision")
