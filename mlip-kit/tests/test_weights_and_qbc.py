@@ -49,6 +49,12 @@ def test_qbc_committee_metrics() -> None:
     assert list(df.index) == ["a", "b"]
     assert "energy_std_per_atom" in df.columns
     assert "force_std_max" in df.columns
+    np.testing.assert_allclose(df[["liu_u0", "liu_u1", "liu_u2"]], np.sqrt(3))
+
+    weighted = CommitteeEvaluator([_DummyCalc(1.0), _DummyCalc(3.0)], force_rmse=[1.0, 3.0])
+    weighted_result = weighted.evaluate(atoms)
+    np.testing.assert_allclose([weighted_result.liu_u0, weighted_result.liu_u1], np.sqrt(3))
+    np.testing.assert_allclose(weighted_result.liu_u2, 1.5)
 
 
 def test_composite_weight_preserves_all_components() -> None:

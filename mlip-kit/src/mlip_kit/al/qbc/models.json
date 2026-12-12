@@ -1,0 +1,42 @@
+{
+  "eqv2": {
+    "environment": "fairchem-v1",
+    "package": "fairchem-core",
+    "checkpoint": "eqV2_31M_omat.pt",
+    "source": "https://huggingface.co/facebook/OMAT24",
+    "reference": "OMat24 DFT and DFT+U",
+    "gated": true
+  },
+  "mace": {
+    "environment": "mace",
+    "package": "mace-torch",
+    "checkpoint": "mace/mace-omat-0-medium.model",
+    "source": "https://github.com/ACEsuit/mace-foundations",
+    "reference": "OMat24 DFT and DFT+U",
+    "parameters": {"default_dtype": "float32", "head": null}
+  },
+  "esen": {
+    "environment": "fairchem-v1",
+    "package": "fairchem-core",
+    "checkpoint": "esen_30m_omat.pt",
+    "source": "https://huggingface.co/facebook/OMAT24",
+    "reference": "OMat24 DFT and DFT+U",
+    "gated": true
+  },
+  "sevennet": {
+    "environment": "sevennet",
+    "package": "sevenn",
+    "checkpoint": "7net/checkpoint_7net_nano_6.0.pth",
+    "source": "https://github.com/MDIL-SNU/SevenNet",
+    "reference": "Distilled from SevenNet-Omni mpa (MPtrj and sAlex teacher)",
+    "parameters": {"model_name": "7net-nano-6.0", "modal": null}
+  },
+  "orb": {
+    "environment": "orb",
+    "package": "orb-models",
+    "checkpoint": "orb/orb-v3-conservative-20-omat-20250404.ckpt",
+    "source": "https://orbitalmaterials-public-models.s3.us-west-1.amazonaws.com/forcefields/orb-v3/orb-v3-conservative-20-omat-20250404.ckpt",
+    "reference": "OMat24 DFT and DFT+U",
+    "parameters": {"model_name": "orb-v3-conservative-20-omat", "compile": false}
+  }
+}

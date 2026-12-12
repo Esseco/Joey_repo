@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 from ase import Atoms
 
+from .metrics import _liu_scores, inverse_rmse_weights
+
 
 @dataclass
 class QBCResult:
@@ -24,6 +26,9 @@ class QBCResult:
     force_std_max: float
     force_atom_deviation: np.ndarray
     stress_std: np.ndarray | None = None
+    liu_u0: float | None = None
+    liu_u1: float | None = None
+    liu_u2: float | None = None
 
     def to_summary_dict(self) -> dict[str, Any]:
         """Return scalar summary metrics suitable for DataFrame rows."""
@@ -38,6 +43,8 @@ class QBCResult:
         if self.stress_std is not None:
             summary["stress_std_mean"] = float(np.mean(self.stress_std))
             summary["stress_std_max"] = float(np.max(self.stress_std))
+        if self.liu_u0 is not None:
+            summary.update(liu_u0=self.liu_u0, liu_u1=self.liu_u1, liu_u2=self.liu_u2)
         return summary
 
 
@@ -53,13 +60,17 @@ class CommitteeEvaluator:
         calculators: Sequence[Any],
         *,
         allow_single: bool = False,
+        force_rmse: Sequence[float] | None = None,
     ) -> None:
         calcs = list(calculators)
         if not calcs:
             raise ValueError("calculators must not be empty")
         if len(calcs) < 2 and not allow_single:
             raise ValueError("QBC requires at least 2 calculators (or set allow_single=True)")
+        if force_rmse is not None and len(force_rmse) != len(calcs):
+            raise ValueError("Supply one force RMSE per calculator in calculator order")
         self.calculators = calcs
+        self._liu_weights = np.ones(len(calcs)) if force_rmse is None else inverse_rmse_weights(force_rmse)
 
     def evaluate(self, atoms: Atoms, *, include_stress: bool = False) -> QBCResult:
         """Run all committee calculators on ``atoms`` and compute disagreement metrics."""
@@ -93,7 +104,9 @@ class CommitteeEvaluator:
         f_mean = np.mean(f_arr, axis=0)
         f_diff = f_arr - f_mean[None, :, :]
         # Per-atom RMS force deviation across committee members.
-        atom_dev = np.sqrt(np.mean(np.sum(f_diff**2, axis=2), axis=0))
+        equal_norm_sq = np.sum(f_diff**2, axis=2)
+        atom_dev = np.sqrt(np.mean(equal_norm_sq, axis=0))
+        liu_scores = _liu_scores(f_arr, equal_norm_sq, self._liu_weights) if len(f_arr) >= 2 else {}
 
         stress_std = None
         if include_stress and stresses_list:
@@ -110,6 +123,7 @@ class CommitteeEvaluator:
             force_std_max=float(np.max(atom_dev)),
             force_atom_deviation=atom_dev,
             stress_std=stress_std,
+            **liu_scores,
         )
 
     def evaluate_batch(

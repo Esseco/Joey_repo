@@ -23,9 +23,15 @@ m3gnet = ["maml>=2024.1", "m3gnet>=0.2.4", "pymatgen>=2024.1"]
 struct = ["mat-core>=0.1.0"]
 test = ["pytest>=8.0"]
 
+[project.scripts]
+mlip-qbc = "mlip_kit.al.qbc.batch:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["mlip_kit*"]
+
+[tool.setuptools.package-data]
+"mlip_kit.al.qbc" = ["models.json", "liu_omat24_table_s1.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,32 @@
+{
+  "citation": "Liu et al., Heterogeneous ensemble enables a universal uncertainty metric for atomistic foundation models, npj Computational Materials 12, 34 (2026)",
+  "doi": "10.1038/s41524-025-01905-x",
+  "table": "Supplementary Table S1",
+  "dataset": "OMat24 test set",
+  "units": {"force_rmse": "eV/angstrom", "energy_rmse": "eV/atom"},
+  "notes": [
+    "Table S1 reports force RMSE with forces clipped at 1000 eV/angstrom.",
+    "DPA3-V1 energy RMSE is NaN in the paper and is recorded as null.",
+    "The paper has no RMSE entry for GRACE-3L-OMAT-large-ft-AM."
+  ],
+  "models": [
+    {"paper_model": "eSEN-30M-omat", "force_rmse": 0.237, "energy_rmse": 0.223, "joey_id": "esen", "checkpoint": "esen_30m_omat.pt"},
+    {"paper_model": "eqV2-31M-omat", "force_rmse": 0.243, "energy_rmse": 0.191, "joey_id": "eqv2", "checkpoint": "eqV2_31M_omat.pt"},
+    {"paper_model": "eqV2-86M-omat", "force_rmse": 0.244, "energy_rmse": 0.178},
+    {"paper_model": "SevenNet-omat", "force_rmse": 0.254, "energy_rmse": 0.241, "joey_id": "sevennet-omat", "checkpoint": "checkpoint_sevennet_omat.pth"},
+    {"paper_model": "SevenNet-mf-ompa-omat", "force_rmse": 0.264, "energy_rmse": 0.245, "joey_id": "sevennet-ompa-omat24", "checkpoint": "checkpoint_sevennet_mf_ompa.pth", "modal": "omat24"},
+    {"paper_model": "SevenNet-mf-ompa-mpa", "force_rmse": 0.278, "energy_rmse": 0.259, "joey_id": "sevennet-ompa-mpa", "checkpoint": "checkpoint_sevennet_mf_ompa.pth", "modal": "mpa"},
+    {"paper_model": "MACE-omat", "force_rmse": 0.350, "energy_rmse": 0.246, "joey_id": "mace", "checkpoint": "mace-omat-0-medium.model"},
+    {"paper_model": "Orb-v3-c-20-omat", "force_rmse": 0.488, "energy_rmse": 0.251, "joey_id": "orb", "checkpoint": "orb-v3-conservative-20-omat-20250404.ckpt"},
+    {"paper_model": "Orb-v3-c-inf-omat", "force_rmse": 0.498, "energy_rmse": 0.295, "joey_id": "orb-conservative-inf", "checkpoint": "orb-v3-conservative-inf-omat-20250404.ckpt", "checkpoint_alias": "orb-v3-conservative-inf-omat-20250404.verified.ckpt"},
+    {"paper_model": "Orb-v3-d-20-omat", "force_rmse": 0.506, "energy_rmse": 0.250, "joey_id": "orb-direct-20", "checkpoint": "orb-v3-direct-20-omat-20250404.ckpt"},
+    {"paper_model": "Orb-v3-d-inf-omat", "force_rmse": 0.511, "energy_rmse": 0.251, "joey_id": "orb-direct-inf", "checkpoint": "orb-v3-direct-inf-omat-20250404.ckpt"},
+    {"paper_model": "eqV2-31M-OAM", "force_rmse": 0.779, "energy_rmse": 0.297},
+    {"paper_model": "eqV2-86M-OAM", "force_rmse": 0.817, "energy_rmse": 0.297},
+    {"paper_model": "eSEN-30M-OAM", "force_rmse": 1.077, "energy_rmse": 0.281},
+    {"paper_model": "GRACE-2L-omat", "force_rmse": 1.384, "energy_rmse": 1.367},
+    {"paper_model": "GRACE-2L-OAM", "force_rmse": 1.591, "energy_rmse": 0.514},
+    {"paper_model": "DPA3-V2", "force_rmse": 2.462, "energy_rmse": 0.311},
+    {"paper_model": "DPA3-V1", "force_rmse": 6.221, "energy_rmse": null}
+  ]
+}
