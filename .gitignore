@@ -25,3 +25,11 @@ runs/
 *.traj
 *.traj.gz
 *.log
+.omx/
+.omx-state-locks/
+.omx-state-locks.identity.json
+.codex/
+/AGENTS.md
+.env
+.env.*
+!.env.example
