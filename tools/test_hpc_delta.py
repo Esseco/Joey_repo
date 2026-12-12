@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import hpc_delta as sync
+from tools import hpc_delta as sync
 
 
 class DeltaTests(unittest.TestCase):
