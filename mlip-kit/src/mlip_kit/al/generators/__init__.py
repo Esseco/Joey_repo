@@ -1,7 +1,7 @@
 """Candidate structure generators (perturbation, relaxation, MLIP-MC, multi-strategy)."""
 
 from .base import BaseGenerator, MultiGenerator
-from .mc import MCGenerator
+from .mc import AtomSwapMove, MCGenerator, SwapMove, VacancySwapMove
 from .perturb import PerturbGenerator
 from .relax import RelaxGenerator
 
@@ -10,5 +10,8 @@ __all__ = [
     "MultiGenerator",
     "PerturbGenerator",
     "RelaxGenerator",
+    "SwapMove",
+    "AtomSwapMove",
+    "VacancySwapMove",
     "MCGenerator",
 ]

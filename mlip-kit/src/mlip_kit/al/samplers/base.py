@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -102,6 +102,8 @@ def select_u_indices(
     rng: np.random.Generator | None = None,
     chunk_size: int = 512,
     pinned_indices: Sequence[int] = (),
+    eligible_indices: Sequence[int] | None = None,
+    stop_before: Callable[[int, int], bool] | None = None,
 ) -> tuple[list[int], np.ndarray]:
     """Shared weighted distance-based selection (``probabilistic`` or ``fps``).
 
@@ -125,9 +127,9 @@ def select_u_indices(
             chosen_set.add(idx)
             update_nearest(points, nearest, idx)
 
-    target = min(n_select, n)
-    while len(chosen) < target:
-        available = [i for i in range(n) if i not in chosen_set]
+    eligible = range(n) if eligible_indices is None else eligible_indices
+    while len(chosen) < n_select:
+        available = [i for i in eligible if i not in chosen_set]
         if not available:
             break
         avail_arr = np.asarray(available, dtype=int)
@@ -152,6 +154,8 @@ def select_u_indices(
         else:
             raise ValueError(f"Unsupported method: {method!r}")
 
+        if stop_before is not None and stop_before(picked, len(chosen)):
+            break
         chosen.append(picked)
         chosen_set.add(picked)
         update_nearest(points, nearest, picked)

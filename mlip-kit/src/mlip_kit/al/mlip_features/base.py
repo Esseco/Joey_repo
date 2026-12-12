@@ -38,6 +38,23 @@ def aggregate_atomic_features(atomic_feats: np.ndarray, mode: str = "mean") -> n
     return np.concatenate([np.mean(arr, axis=0), np.std(arr, axis=0)])
 
 
+def get_element_order(structures: Sequence[Atoms]) -> tuple[str, ...]:
+    return tuple(sorted({symbol for atoms in structures for symbol in atoms.symbols}))
+
+
+def _element_means(atoms: Atoms, atomic: np.ndarray, elements: tuple[str, ...]) -> np.ndarray:
+    if atomic.ndim != 2 or atomic.shape[0] != len(atoms) or not len(atoms) or not atomic.shape[1]:
+        raise ValueError(f"Expected one non-empty descriptor per atom, got shape {atomic.shape}")
+    symbols = np.asarray(atoms.get_chemical_symbols())
+    # Match MACE replay FPS: missing elements dominate distances across element sets.
+    blocks = np.full((len(elements), atomic.shape[1]), 1e11, dtype=np.float32)
+    for index, element in enumerate(elements):
+        mask = symbols == element
+        if np.any(mask):
+            blocks[index] = atomic[mask].mean(axis=0)
+    return blocks.ravel()
+
+
 @dataclass
 class FeatureSet:
     """Container for extracted structure-level (and optional atomic-level) features."""
@@ -46,6 +63,7 @@ class FeatureSet:
     features: np.ndarray
     atomic_features: list[np.ndarray] | None = None
     metadata: list[dict[str, Any]] = field(default_factory=list)
+    element_order: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         self.features = np.asarray(self.features, dtype=float)
@@ -64,32 +82,37 @@ class FeatureSet:
         """Persist structure features and IDs to a compressed ``.npz`` file."""
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(
-            target,
-            ids=np.asarray(self.ids, dtype=str),
-            features=self.features,
-        )
+        arrays = {"ids": np.asarray(self.ids, dtype=str), "features": self.features}
+        if self.element_order is not None:
+            arrays["element_order"] = np.asarray(self.element_order, dtype=str)
+        np.savez_compressed(target, **arrays)
         return target
 
     @classmethod
     def load_npz(cls, path: str | Path) -> FeatureSet:
         """Load a previously saved ``FeatureSet`` from ``.npz``."""
-        data = np.load(str(path), allow_pickle=False)
-        ids = [str(x) for x in data["ids"].tolist()]
-        return cls(ids=ids, features=np.asarray(data["features"], dtype=float))
+        with np.load(str(path), allow_pickle=False) as data:
+            ids = [str(x) for x in data["ids"].tolist()]
+            elements = tuple(data["element_order"].tolist()) if "element_order" in data else None
+            return cls(ids=ids, features=data["features"], element_order=elements)
 
 
 class BaseFeaturizer(ABC):
     """Abstract base class for MLIP structure/atomic featurizers."""
 
     name: str = "base"
+    default_aggregation: str = "mean"
 
     @abstractmethod
     def extract_atomic(self, atoms: Atoms) -> np.ndarray:
         """Return per-atom features of shape ``(n_atoms, dim)`` for one structure."""
 
-    def extract_structure(self, atoms: Atoms, aggregation: str = "mean") -> np.ndarray:
+    def extract_structure(self, atoms: Atoms, aggregation: str | None = None) -> np.ndarray:
         """Return a 1-D structure-level feature vector."""
+        if aggregation is None:
+            aggregation = self.default_aggregation
+        if aggregation == "element_mean":
+            return _element_means(atoms, self.extract_atomic(atoms), get_element_order([atoms]))
         return aggregate_atomic_features(self.extract_atomic(atoms), mode=aggregation)
 
     def featurize(
@@ -97,13 +120,24 @@ class BaseFeaturizer(ABC):
         structures: Sequence[Atoms | str | Path],
         *,
         ids: Sequence[str] | None = None,
-        aggregation: str = "mean",
+        aggregation: str | None = None,
         keep_atomic: bool = False,
         cache_path: str | Path | None = None,
+        element_order: tuple[str, ...] | None = None,
     ) -> FeatureSet:
-        """Extract features for a sequence of structures, with optional ``.npz`` cache."""
-        if cache_path is not None and not keep_atomic and Path(cache_path).exists():
-            return FeatureSet.load_npz(cache_path)
+        """Extract features, using a shared element order for ``element_mean`` if supplied."""
+        if aggregation is None:
+            aggregation = self.default_aggregation
+        loaded_structures: list[Atoms] | None = None
+        if aggregation == "element_mean":
+            loaded_structures = [load_atoms(item) for item in structures]
+            present = get_element_order(loaded_structures)
+            if element_order is None:
+                element_order = present
+            elif len(set(element_order)) != len(element_order) or not set(present).issubset(element_order):
+                raise ValueError("element_order must include every element in the structures without duplicates")
+        elif element_order is not None:
+            raise ValueError("element_order requires aggregation='element_mean'")
 
         n_items = len(structures)
         if ids is None:
@@ -115,15 +149,27 @@ class BaseFeaturizer(ABC):
             if len(set(resolved_ids)) != n_items:
                 raise ValueError("ids must be unique")
 
+        if cache_path is not None and not keep_atomic and Path(cache_path).exists():
+            cached = FeatureSet.load_npz(cache_path)
+            if cached.element_order == element_order and cached.ids == resolved_ids:
+                if loaded_structures is not None:
+                    cached.metadata = [dict(atoms.info) for atoms in loaded_structures]
+                return cached
+
         struct_vectors: list[np.ndarray] = []
         atomic_list: list[np.ndarray] | None = [] if keep_atomic else None
         meta_list: list[dict[str, Any]] = []
 
-        for item in structures:
-            atoms = load_atoms(item)
-            if keep_atomic:
+        atoms_iter = loaded_structures if loaded_structures is not None else (load_atoms(item) for item in structures)
+        for atoms in atoms_iter:
+            if element_order is not None:
                 atomic = np.asarray(self.extract_atomic(atoms), dtype=float)
-                atomic_list.append(atomic)  # type: ignore[union-attr]
+                if atomic_list is not None:
+                    atomic_list.append(atomic)
+                vec = _element_means(atoms, atomic, element_order)
+            elif atomic_list is not None:
+                atomic = np.asarray(self.extract_atomic(atoms), dtype=float)
+                atomic_list.append(atomic)
                 vec = aggregate_atomic_features(atomic, mode=aggregation)
             else:
                 vec = self.extract_structure(atoms, aggregation=aggregation)
@@ -136,6 +182,7 @@ class BaseFeaturizer(ABC):
             features=feature_matrix,
             atomic_features=atomic_list,
             metadata=meta_list,
+            element_order=element_order,
         )
         if cache_path is not None:
             feature_set.save_npz(cache_path)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from mlip_kit.al.samplers import DIRECTSampler, FPSSampler, KMeansPlusPlusSampler
@@ -41,6 +42,28 @@ def test_kmeans_pp_modes() -> None:
     assert len(set(res_fps.selected_ids)) == 5
     assert res_prob_a.selected_ids == res_prob_b.selected_ids
     assert set(res_prob_a.all_weights_df.index) == set(pool.keys())
+
+
+@pytest.mark.parametrize("mode", ["fps", "probabilistic"])
+def test_kmeans_pp_stops_when_qbc_eligible_candidates_run_out(mode: str) -> None:
+    pool = _make_pool(4)
+    pinned, low, energy_boundary, force_boundary = pool
+    qbc_df = pd.DataFrame(
+        {
+            "energy_std_per_atom": [0.0, 0.002, 0.003, 0.002],
+            "force_std_max": [0.0, 0.029, 0.001, 0.030],
+        },
+        index=list(pool),
+    ).iloc[::-1]
+    sampler = KMeansPlusPlusSampler(mode=mode, random_state=123, qbc_thresholds_mev=(3, 30))
+
+    res = sampler.select(pool, pinned=[pinned], n_select=4, qbc_df=qbc_df)
+    assert res.selected_ids[0] == pinned
+    assert set(res.selected_ids[1:]) == {energy_boundary, force_boundary}
+    assert len(res.all_weights_df) == 4
+    assert not res.all_weights_df.loc[low, "qbc_eligible"]
+    assert not res.all_weights_df.loc[pinned, "qbc_eligible"]
+    assert len(sampler.select(pool, n_select=1, qbc_df=qbc_df).selected_ids) == 1
 
 
 def test_direct_outputs_cluster_info_for_all_candidates() -> None:

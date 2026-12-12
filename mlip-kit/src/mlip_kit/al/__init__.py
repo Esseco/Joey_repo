@@ -8,13 +8,22 @@ from .mlip_features import (
     MACEFeaturizer,
 )
 from .generators import (
+    AtomSwapMove,
     BaseGenerator,
     MCGenerator,
     MultiGenerator,
     PerturbGenerator,
     RelaxGenerator,
+    SwapMove,
+    VacancySwapMove,
 )
-from .pipeline import ActiveLearningPipeline, PipelineOutput
+from .pipeline import (
+    ActiveLearningPipeline,
+    BatchedPipelineOutput,
+    PipelineOutput,
+    SamplingBatch,
+    SamplingBatchOutput,
+)
 from .qbc import CommitteeEvaluator, QBCResult
 from .samplers import (
     BaseSampler,
@@ -37,6 +46,9 @@ from .feature_weights import (
 __all__ = [
     "ActiveLearningPipeline",
     "PipelineOutput",
+    "SamplingBatch",
+    "SamplingBatchOutput",
+    "BatchedPipelineOutput",
     "BaseFeaturizer",
     "FeatureSet",
     "MACEFeaturizer",
@@ -61,5 +73,8 @@ __all__ = [
     "MultiGenerator",
     "PerturbGenerator",
     "RelaxGenerator",
+    "SwapMove",
+    "AtomSwapMove",
+    "VacancySwapMove",
     "MCGenerator",
 ]

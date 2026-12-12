@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 from typing import Any
 
 import numpy as np
@@ -14,11 +15,13 @@ from .base import BaseFeaturizer
 class MACEFeaturizer(BaseFeaturizer):
     """Extract per-atom or structure-level descriptors from a MACE model.
 
+    Structure descriptors default to the element-wise means used by MACE replay FPS.
     Requires ``mace-torch`` in the active environment unless an initialized
     ``calculator`` is supplied directly.
     """
 
     name = "mace"
+    default_aggregation = "element_mean"
 
     def __init__(
         self,
@@ -39,6 +42,7 @@ class MACEFeaturizer(BaseFeaturizer):
             path = Path(model_path)
             if not path.exists():
                 raise FileNotFoundError(f"MACE model not found: {path}")
+            os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
             try:
                 from mace.calculators import MACECalculator
             except ImportError as exc:
