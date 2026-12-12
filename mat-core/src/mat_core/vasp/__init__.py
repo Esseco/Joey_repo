@@ -16,9 +16,14 @@ from mat_core.vasp.results.completed import get_completed_result
 from mat_core.vasp.results.dos import read_dos, read_ipr, read_ipr_data
 from mat_core.vasp.results.magmom_legacy import check_magnetic_moments, detect_converge
 from mat_core.vasp.results.magnetic_check import (
+    DEFAULT_EMPIRICAL_RANGES,
+    check_batch_magnetic_moments,
     check_dft_magnetic_moments,
     check_layered_oxide_moments,
+    infer_tm_oxidation_states,
     read_dft_magnetic_data,
+    read_outcar_moments_fast,
+    read_poscar_elements_fast,
 )
 from mat_core.vasp.results.magnetism import read_element_moments, read_magnetic_moments_outcar
 from mat_core.vasp.results.reader import read_vasp_output
@@ -37,7 +42,9 @@ from mat_core.vasp.structures.disordered import (
 from mat_core.vasp.export import vasp_to_chgnet_json, vasp_to_xyz
 
 __all__ = [
+    "DEFAULT_EMPIRICAL_RANGES",
     "build_redox_disordered_structure",
+    "check_batch_magnetic_moments",
     "check_dft_magnetic_moments",
     "check_layer_equal",
     "check_layered_oxide_moments",
@@ -61,12 +68,15 @@ __all__ = [
     "generate_vasp_input",
     "get_INCAR_NUPDOWN",
     "get_completed_result",
+    "infer_tm_oxidation_states",
     "read_dft_magnetic_data",
     "read_dos",
     "read_element_moments",
     "read_ipr",
     "read_ipr_data",
     "read_magnetic_moments_outcar",
+    "read_outcar_moments_fast",
+    "read_poscar_elements_fast",
     "read_vasp_output",
     "read_vasp_status",
     "remove_oxi",

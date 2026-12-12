@@ -29,6 +29,7 @@ include = ["mat_core*"]
 
 [tool.setuptools.package-data]
 "mat_core.struct.chemistry" = ["redox_rules.json"]
+"mat_core.vasp" = ["templates/*.sh"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
