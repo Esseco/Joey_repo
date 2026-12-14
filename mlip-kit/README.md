@@ -215,3 +215,9 @@ mlip-qbc evaluate dft.extxyz --models mace,orb --output predictions --report eva
 | EqV2、eSEN | 这两份旧 OMat checkpoint 通过官方 FairChem 1.x OCPCalculator。候选是 FairChem 1.10、Torch 2.4.1 和同一 Torch/CUDA ABI 的 PyG 扩展。组合需在目标主机验证。 |
 
 迁移时将 `weights_root` 和解释器路径替换成目标主机现有路径。CUDA wheel 必须匹配驱动和 GPU 架构。先用 `doctor` 盘点，再用少量相同结构验收各模型的 Energy、Forces、Stress。
+
+## 层状材料 MC
+
+`mlip_kit.layered_mc` 提供 `LayeredOxide_MCOrderingClass`、Na/Vac 精确占位快照以及独立 TM 排序的 plan、prepare、run 接口。安装可选依赖 `layered-mc`，按模型选择 MACE 或 CHGNet。自动枚举超胞还需要 icet，也可显式提供矩阵。
+
+通用 `MCGenerator`、层状搜索、独立排序共用 Metropolis 接受函数。层状搜索沿用主模型每原子能差和原有玻尔兹曼常数，独立排序将每原子能差乘以原子数后接受或拒绝。两条路径的温度与能量约定不能直接互换。项目负责历史范围、持久化和调度。

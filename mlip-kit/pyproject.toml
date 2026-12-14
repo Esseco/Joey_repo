@@ -21,6 +21,7 @@ mace = ["mace-torch>=0.3.10"]
 chgnet = ["chgnet>=0.3.8", "pymatgen>=2024.1"]
 m3gnet = ["maml>=2024.1", "m3gnet>=0.2.4", "pymatgen>=2024.1"]
 struct = ["mat-core>=0.1.0"]
+layered-mc = ["mat-core>=0.1.0", "pymatgen>=2024.1", "filelock"]
 test = ["pytest>=8.0"]
 
 [project.scripts]

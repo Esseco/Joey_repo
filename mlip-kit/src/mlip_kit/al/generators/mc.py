@@ -17,6 +17,20 @@ from .base import BaseGenerator, ensure_atoms_list, run_ase_relax
 _KB_EV = 8.617333262e-5
 
 
+def metropolis_accept(delta_e, temperature, draw, *, kb=_KB_EV, exp=np.exp):
+    """Return (accepted, probability) for a caller-defined energy difference (eV) and K.
+
+    The supplied random draw is consumed only for uphill moves at positive
+    temperature. Callers can preserve a published protocol's kB and exponential.
+    """
+    if delta_e <= 0:
+        return True, 1.0
+    if temperature <= 0:
+        return False, 0.0
+    probability = float(exp(-delta_e / (kb * temperature)))
+    return bool(draw() < probability), probability
+
+
 def _get_fixed_indices(atoms: Atoms) -> set[int]:
     """Return atom indices constrained by any ``FixAtoms`` constraint."""
     fixed: set[int] = set()
@@ -317,7 +331,7 @@ class MCGenerator(BaseGenerator):
         self.last_trace = []
 
         for p_idx, seed_atoms in enumerate(seeds):
-            current, curr_e, curr_fmax, _ = run_ase_relax(
+            current, curr_e, _, _ = run_ase_relax(
                 seed_atoms,
                 self.calculator,
                 fmax=self.fmax,
@@ -340,13 +354,7 @@ class MCGenerator(BaseGenerator):
                 )
 
                 delta_e = trial_e - curr_e
-                if delta_e <= 0:
-                    accepted = True
-                elif self.temperature <= 0:
-                    accepted = False
-                else:
-                    prob = float(np.exp(-delta_e / (_KB_EV * self.temperature)))
-                    accepted = bool(rng.random() < prob)
+                accepted, _ = metropolis_accept(delta_e, self.temperature, rng.random)
 
                 trace_entry = {
                     "parent_index": p_idx,
@@ -363,7 +371,6 @@ class MCGenerator(BaseGenerator):
                 if accepted:
                     current = relaxed
                     curr_e = trial_e
-                    curr_fmax = trial_fmax
 
                 if accepted or self.keep_rejected:
                     out = relaxed.copy()
