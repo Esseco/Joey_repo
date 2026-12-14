@@ -9,18 +9,19 @@ import numpy as np
 
 from mlip_kit.al.feature_weights.base import WeightOutput
 
-from .base import BaseSampler, SelectionResult, select_u_indices
+from .base import BaseSampler, SelectionResult, select_u_indices, validate_distance_power
 
 
 class FPSSampler(BaseSampler):
     """Farthest Point Sampling in feature space.
 
-    When ``weighted=True`` (default), picks ``argmax_i w_i * d_i^2`` at each step.
-    When ``weighted=False``, ignores weights and picks pure geometric ``argmax_i d_i^2``.
+    Weight FPS (default) maximizes ``w_i * d_i ** distance_power`` (power 2 by default).
+    When ``weighted=False``, uses unit weights. Power zero ignores distance.
     """
 
-    def __init__(self, *, weighted: bool = True, chunk_size: int = 512) -> None:
+    def __init__(self, *, weighted: bool = True, distance_power: float = 2.0, chunk_size: int = 512) -> None:
         super().__init__(chunk_size=chunk_size)
+        self.distance_power = validate_distance_power(distance_power)
         self.weighted = weighted
 
     def select(
@@ -45,6 +46,7 @@ class FPSSampler(BaseSampler):
             method="fps",
             rng=None,
             chunk_size=self.chunk_size,
+            distance_power=self.distance_power,
             pinned_indices=prep.pinned_indices,
         )
         selected_ids = [prep.candidate_ids[i] for i in chosen_idx]

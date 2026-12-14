@@ -84,3 +84,27 @@ def test_invalid_pinned_raises() -> None:
     pool = _make_pool(5, 2)
     with pytest.raises(KeyError):
         FPSSampler().select(pool, pinned=["missing_id"], n_select=2)
+
+
+@pytest.mark.parametrize("factory", [FPSSampler, lambda **kw: KMeansPlusPlusSampler(mode="fps", **kw)])
+def test_weight_fps_distance_power(factory):
+    pool = {"near": np.array([0.2]), "far": np.array([0.6]), "dup": np.array([0.0])}
+    kwargs = dict(labeled={"ref": np.zeros(1)}, weights={"near": 0.9, "far": 0.2, "dup": 1.0})
+
+    def pick(**options):
+        return factory(**options).select(pool, n_select=1, **kwargs).selected_ids
+
+    assert pick() == pick(distance_power=2) == ["far"]
+    assert pick(distance_power=1) == pick(distance_power=0.5) == ["near"]
+    assert pick(distance_power=0) == ["dup"]
+    # The first pick creates a reference for the remaining candidates.
+    assert factory(distance_power=1).select(
+        pool, weights=kwargs["weights"], n_select=2
+    ).selected_ids == ["dup", "near"]
+
+
+@pytest.mark.parametrize("power", [-1, np.nan, np.inf, True, "1"])
+def test_weight_fps_invalid_distance_power(power):
+    for sampler in (FPSSampler, KMeansPlusPlusSampler):
+        with pytest.raises(ValueError, match="distance_power"):
+            sampler(distance_power=power)

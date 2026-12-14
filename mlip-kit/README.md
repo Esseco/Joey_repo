@@ -57,6 +57,22 @@ result = analyze_diffusion_uncertainty(
 - `diffusion_variance_cm4_s2` 是自扩散系数后验样本的二阶中心矩，单位为 (cm²/s)²，可和已有的 95% 可信区间一起读取。若扩散估计未解析，该字段为 `None`。后验以选定拟合窗和 kinisi 协方差模型为条件。
 - 筛选时启用 `uncertainty_on_stop=True` 后，接受的生产检查会把完整结果写入检查报告，根目录的 `summary.csv` 记录 D 方差。
 
+## Weight FPS
+
+每一步选择 `weight * distance ** distance_power` 最大的候选。距离取到已有参考和本批已选点的最近欧氏距离，每次选点后更新。没有参考时先按权重选。
+
+```python
+from mlip_kit.al import FPSSampler, KMeansPlusPlusSampler
+
+sampler = FPSSampler(distance_power=1.0)
+# 需要 QBC 门槛时使用相同的确定性评分
+sampler_qbc = KMeansPlusPlusSampler(
+    mode="fps", distance_power=1.0, qbc_thresholds_mev=(3, 30)
+)
+```
+
+默认指数为 2，接受有限非负数。减小指数可减弱距离对排序的影响，0 表示仅按权重排序，包括距离为零的候选。乘积权重的分量指数由 `CompositeWeight` 的各项系数指定。概率模式也支持距离指数，按得分比例抽样。
+
 ## 分批采样
 
 ```python

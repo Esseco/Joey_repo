@@ -92,6 +92,15 @@ def update_nearest(points: np.ndarray, nearest: np.ndarray, picked_idx: int) -> 
     np.minimum(nearest, dists, out=nearest)
 
 
+def validate_distance_power(power: float) -> float:
+    """Zero ranks by weight alone. Negative powers are undefined at duplicates."""
+    if isinstance(power, (bool, np.bool_)) or not isinstance(power, (int, float, np.integer, np.floating)):
+        raise ValueError("distance_power must be a finite non-negative number")
+    if not np.isfinite(power) or power < 0:
+        raise ValueError("distance_power must be a finite non-negative number")
+    return float(power)
+
+
 def select_u_indices(
     points: np.ndarray,
     weights: np.ndarray,
@@ -99,6 +108,7 @@ def select_u_indices(
     n_select: int,
     *,
     method: str,
+    distance_power: float = 2.0,
     rng: np.random.Generator | None = None,
     chunk_size: int = 512,
     pinned_indices: Sequence[int] = (),
@@ -134,11 +144,11 @@ def select_u_indices(
             break
         avail_arr = np.asarray(available, dtype=int)
 
-        if np.all(np.isinf(nearest[avail_arr])):
-            # No reference points yet: pick highest-weight candidate (or random weighted).
+        if distance_power == 0 or np.all(np.isinf(nearest[avail_arr])):
+            # Weight-only mode or no reference points yet: pick highest-weight candidate (or random weighted).
             scores = weights[avail_arr]
         else:
-            scores = weights[avail_arr] * (nearest[avail_arr] ** 2)
+            scores = weights[avail_arr] * (nearest[avail_arr] ** distance_power)
 
         if method == "fps":
             best_pos = int(np.argmax(scores))
