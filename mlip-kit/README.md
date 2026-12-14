@@ -65,13 +65,17 @@ result = analyze_diffusion_uncertainty(
 from mlip_kit.al import FPSSampler, KMeansPlusPlusSampler
 
 sampler = FPSSampler(distance_power=1.0)
+result = sampler.select(
+    {"near": [0.2], "far": [0.6]}, labeled={"ref": [0.0]},
+    weights={"near": 0.9, "far": 0.2}, n_select=1,
+)
 # 需要 QBC 门槛时使用相同的确定性评分
 sampler_qbc = KMeansPlusPlusSampler(
     mode="fps", distance_power=1.0, qbc_thresholds_mev=(3, 30)
 )
 ```
 
-默认指数为 2，接受有限非负数。减小指数可减弱距离对排序的影响，0 表示仅按权重排序，包括距离为零的候选。乘积权重的分量指数由 `CompositeWeight` 的各项系数指定。概率模式也支持距离指数，按得分比例抽样。
+权重由调用方提供，省略时均为 1。默认距离指数为 2，接受有限非负数。减小指数可减弱距离对排序的影响，0 表示仅按权重排序，包括距离为零的候选。上例指数为 1 时选 near，改为 2 时选 far。`result.all_weights_df["weighted_score"]` 记录相对初始参考集的得分，后续各步会重新计算距离。
 
 ## 分批采样
 

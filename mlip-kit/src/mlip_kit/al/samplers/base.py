@@ -101,6 +101,13 @@ def validate_distance_power(power: float) -> float:
     return float(power)
 
 
+def _distance_scores(weights: np.ndarray, distances: np.ndarray, power: float) -> np.ndarray:
+    """Without references (infinite distance), rank by weight alone."""
+    if power == 0 or np.all(np.isinf(distances)):
+        return weights
+    return weights * (distances ** power)
+
+
 def select_u_indices(
     points: np.ndarray,
     weights: np.ndarray,
@@ -144,11 +151,7 @@ def select_u_indices(
             break
         avail_arr = np.asarray(available, dtype=int)
 
-        if distance_power == 0 or np.all(np.isinf(nearest[avail_arr])):
-            # Weight-only mode or no reference points yet: pick highest-weight candidate (or random weighted).
-            scores = weights[avail_arr]
-        else:
-            scores = weights[avail_arr] * (nearest[avail_arr] ** distance_power)
+        scores = _distance_scores(weights[avail_arr], nearest[avail_arr], distance_power)
 
         if method == "fps":
             best_pos = int(np.argmax(scores))
@@ -249,6 +252,8 @@ class BaseSampler(ABC):
         selected_indices: Sequence[int],
         initial_nearest: np.ndarray | None = None,
         extra_columns: Mapping[str, np.ndarray] | None = None,
+        distance_power: float = 2.0,
+        effective_weights: np.ndarray | None = None,
     ) -> pd.DataFrame:
         n = len(prepared.candidate_ids)
         selected_flag = np.zeros(n, dtype=bool)
@@ -267,10 +272,10 @@ class BaseSampler(ABC):
         data["weight"] = prepared.weights
         if initial_nearest is not None:
             data["dist_to_labeled"] = initial_nearest
-            data["weighted_score"] = np.where(
-                np.isinf(initial_nearest),
-                prepared.weights,
-                prepared.weights * (initial_nearest**2),
+            data["weighted_score"] = _distance_scores(
+                prepared.weights if effective_weights is None else effective_weights,
+                initial_nearest,
+                distance_power,
             )
         if extra_columns:
             for col, vals in extra_columns.items():

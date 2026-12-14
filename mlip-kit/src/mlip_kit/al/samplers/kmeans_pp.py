@@ -103,6 +103,7 @@ class KMeansPlusPlusSampler(BaseSampler):
         selected_ids = [prep.candidate_ids[i] for i in chosen_idx]
         pinned_ids = [prep.candidate_ids[i] for i in prep.pinned_indices]
         df = self._build_weights_df(
-            prep, chosen_idx, initial_nearest=initial_nearest, extra_columns=extra_columns
+            prep, chosen_idx, initial_nearest=initial_nearest, extra_columns=extra_columns,
+            distance_power=self.distance_power,
         )
         return SelectionResult(selected_ids=selected_ids, pinned_ids=pinned_ids, all_weights_df=df)

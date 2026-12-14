@@ -51,5 +51,8 @@ class FPSSampler(BaseSampler):
         )
         selected_ids = [prep.candidate_ids[i] for i in chosen_idx]
         pinned_ids = [prep.candidate_ids[i] for i in prep.pinned_indices]
-        df = self._build_weights_df(prep, chosen_idx, initial_nearest=initial_nearest)
+        df = self._build_weights_df(
+            prep, chosen_idx, initial_nearest=initial_nearest,
+            distance_power=self.distance_power, effective_weights=effective_weights,
+        )
         return SelectionResult(selected_ids=selected_ids, pinned_ids=pinned_ids, all_weights_df=df)

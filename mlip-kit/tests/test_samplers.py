@@ -97,6 +97,12 @@ def test_weight_fps_distance_power(factory):
     assert pick() == pick(distance_power=2) == ["far"]
     assert pick(distance_power=1) == pick(distance_power=0.5) == ["near"]
     assert pick(distance_power=0) == ["dup"]
+    for power in (0, 0.5, 1, 2):
+        result = factory(distance_power=power).select(pool, n_select=1, **kwargs)
+        scores = result.all_weights_df["weighted_score"]
+        assert scores["near"] == pytest.approx(0.9 * 0.2**power)
+        assert scores["dup"] == (1.0 if power == 0 else 0.0)
+        assert scores.idxmax() == result.selected_ids[0]
     # The first pick creates a reference for the remaining candidates.
     assert factory(distance_power=1).select(
         pool, weights=kwargs["weights"], n_select=2
