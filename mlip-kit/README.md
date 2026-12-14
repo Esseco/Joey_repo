@@ -77,6 +77,36 @@ sampler_qbc = KMeansPlusPlusSampler(
 
 权重由调用方提供，省略时均为 1。默认距离指数为 2，接受有限非负数。减小指数可减弱距离对排序的影响，0 表示仅按权重排序，包括距离为零的候选。上例指数为 1 时选 near，改为 2 时选 far。`result.all_weights_df["weighted_score"]` 记录相对初始参考集的得分，后续各步会重新计算距离。
 
+### 至少采 100 帧，再按力不确定性停止
+
+```python
+from mlip_kit.al import FPSSampler, SamplingBatch
+
+batch = SamplingBatch(
+    FPSSampler(distance_power=0.5),
+    min_count=100,
+    min_force_std_mev_a=10,
+    force_metric="force_std_mean",  # 也可用 force_std_max
+)
+result = pipeline.run_batched(structures=candidates, batches=[batch])
+first = result.batches[0]
+print(first.stop_reason, first.trigger_id, first.trigger_force_std_mev_a)
+```
+
+给 pipeline 配置 `qbc_evaluator`。排序仍用自定义权重，停止使用原始力分歧（eV/Å 转 meV/Å）。
+前 100 帧不检查停止阈值。之后下一提名低于 10 就停，等于 10 继续。触发帧留给后续批次。
+未设 `max_count` 时最多采到候选耗尽。候选不足时不补齐。提名顺序不保证力分歧递减，剩余池可能仍有高分歧帧。
+同时指定 `min_weight` 时，任一条件触发即停。KMeans++ 的 QBC 预筛会先限制候选资格。
+
+已有逐帧数据时可直接传入停止函数。这里 `sigma` 按字符串 ID 存储原始 eV/Å 值。
+
+```python
+result = FPSSampler(distance_power=0.5).select(
+    features, weights=weights, n_select=None,
+    stop_before=lambda sid, count: count >= 100 and sigma[sid] < 0.010,
+)
+```
+
 ## 分批采样
 
 ```python
