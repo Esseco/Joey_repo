@@ -26,7 +26,8 @@ def plan_ordering_search(
     """Plan fixed-composition H searches and cheap Ewald seeds without MLIP calls.
 
     ``na_content`` is Na per O2, ``tm_ratios`` are relative counts, H is exact,
-    Ewald energies are in eV and MC/ranking energies are eV/atom. A full-Na
+    H must preserve the basal plane with a positive c repeat. Ewald energies
+    are in eV, and MC/ranking energies are eV/atom. A full-Na
     reference fixes site numbering. Exactly one H scope selector is required.
     """
     return make_plan(
@@ -110,11 +111,14 @@ def run_ordering_search(directory, *, evaluator=None, evaluator_factory=None):
     from filelock import FileLock
     from .search import run_chain
     from .export import export_results
+    from .planning import normalize_H
 
     root = Path(directory).resolve()
     plan = json.loads((root / "plan.json").read_text(encoding="utf-8"))
     if digest({k: v for k, v in plan.items() if k != "plan_id"}) != plan["plan_id"]:
         raise ValueError("Modified prepared plan")
+    for matrix in plan["matrices"]:
+        normalize_H(matrix["H"])
     model_binding = "injected-evaluator"
     if evaluator is None and evaluator_factory is None:
         paths = [plan["model"]["model_path"], *(plan["model"].get("model_paths") or [])]
@@ -154,10 +158,20 @@ def run_ordering_search(directory, *, evaluator=None, evaluator_factory=None):
                 "Interrupted running occupations require reconciliation: " + str(running)
             )
         result_path = root / "result.json"
+        chain_checkpoint = root / "search_summary.json"
         if result_path.exists():
-            saved = json.loads(result_path.read_text(encoding="utf-8"))
-            if saved["plan_id"] == plan["plan_id"] and saved["status"] == "completed":
-                return inspect_ordering_search(root, expected_plan_id=plan["plan_id"])
+            try:
+                saved = inspect_ordering_search(root, expected_plan_id=plan["plan_id"])
+            except (FileNotFoundError, ValueError, KeyError, TypeError):
+                # An older publisher could leave result.json ahead of its manifest.
+                result_path.unlink()
+            else:
+                if saved["status"] in {"completed", "no_valid_candidates"} and (
+                    saved["status"] != "completed" or saved["representative_count"] > 0
+                ):
+                    chain_checkpoint.unlink(missing_ok=True)
+                    return saved
+                result_path.unlink()
         local = threading.local()
 
         def worker(matrix, initial, index):
@@ -175,26 +189,34 @@ def run_ordering_search(directory, *, evaluator=None, evaluator_factory=None):
                     "error": f"{type(error).__name__}: {error}",
                 }
 
-        chains = []
-        with ThreadPoolExecutor(max_workers=plan["options"]["workers"]) as pool:
-            pending = [
-                pool.submit(worker, m, initial, i)
-                for m in plan["matrices"]
-                for i, initial in enumerate(m["initial_occupations"])
-            ]
-            for future in as_completed(pending):
-                chains.append(future.result())
-        chains.sort(key=lambda row: (row["matrix_id"], row["chain_index"]))
+        if chain_checkpoint.exists():
+            checkpoint = json.loads(chain_checkpoint.read_text(encoding="utf-8"))
+            if checkpoint["binding"] != expected:
+                raise ValueError("Search summary identity/model binding mismatch")
+            chains = checkpoint["chains"]
+        else:
+            chains = []
+            with ThreadPoolExecutor(max_workers=plan["options"]["workers"]) as pool:
+                pending = [
+                    pool.submit(worker, m, initial, i)
+                    for m in plan["matrices"]
+                    for i, initial in enumerate(m["initial_occupations"])
+                ]
+                for future in as_completed(pending):
+                    chains.append(future.result())
+            chains.sort(key=lambda row: (row["matrix_id"], row["chain_index"]))
+            if not any(row.get("status") == "failed" for row in chains):
+                write_json(chain_checkpoint, {"binding": expected, "chains": chains})
         result = export_results(plan, root, stores, chains)
         result["model_binding"] = model_binding
         result["execution_kind"] = (
             "injected_evaluator" if model_binding == "injected-evaluator" else "mlip"
         )
-        write_json(root / "result.json", result)
+        pending_result = root / "result.pending.json"
+        write_json(pending_result, result)
         files = [
             root / "plan.json",
             root / "execution_binding.json",
-            root / "result.json",
             *root.glob("*.csv"),
             *root.glob("top_structures.json"),
             *root.glob("matrices/*/ranking.csv"),
@@ -205,10 +227,15 @@ def run_ordering_search(directory, *, evaluator=None, evaluator_factory=None):
             root / "result_manifest.json",
             {
                 "plan_id": plan["plan_id"],
-                "files": {p.relative_to(root).as_posix(): file_digest(p) for p in files},
+                "files": {
+                    **{p.relative_to(root).as_posix(): file_digest(p) for p in files},
+                    "result.json": file_digest(pending_result),
+                },
             },
         )
-        return result
+        pending_result.replace(result_path)
+        chain_checkpoint.unlink(missing_ok=True)
+    return result
 
 
 def inspect_ordering_search(directory, *, expected_plan_id=None):
@@ -232,6 +259,12 @@ def inspect_ordering_search(directory, *, expected_plan_id=None):
     manifest = json.loads((root / "result_manifest.json").read_text(encoding="utf-8"))
     if manifest.get("plan_id") != plan["plan_id"]:
         raise ValueError("Returned manifest identity mismatch")
+    required = {
+        "plan.json", "execution_binding.json", "result.json", "global_ranking.csv",
+        "all_joint_records.csv", "diagnostics.csv", "top_structures.json",
+    }
+    if not required.issubset(manifest["files"]):
+        raise ValueError("Returned manifest missing required files")
     for name, checksum in manifest["files"].items():
         path = (root / name).resolve()
         if not path.is_relative_to(root) or not path.is_file() or file_digest(path) != checksum:
@@ -269,6 +302,7 @@ def reconcile_ordering_search(directory, matrix_id, occupation_key, *, verified_
         stores[matrix_id].reconcile(
             occupation_key, verified_not_running=verified_not_running, note=note
         )
+        (root / "search_summary.json").unlink(missing_ok=True)
         if (root / "result.json").exists():
             (root / "result.json").rename(
                 root

@@ -105,7 +105,60 @@ def _distance_scores(weights: np.ndarray, distances: np.ndarray, power: float) -
     """Without references (infinite distance), rank by weight alone."""
     if power == 0 or np.all(np.isinf(distances)):
         return weights
-    return weights * (distances ** power)
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        powers = distances ** power
+        scores = np.multiply(weights, powers, out=np.zeros_like(weights), where=weights > 0)
+        # A small or large intermediate power can still yield a representable product.
+        extreme = (weights > 0) & (distances > 0) & (
+            (powers < np.finfo(float).tiny) | ~np.isfinite(powers)
+        )
+        scores[extreme] = np.exp(np.log(weights[extreme]) + power * np.log(distances[extreme]))
+        return scores
+
+
+def _stable_distance_scores(
+    weights: np.ndarray, distances: np.ndarray, power: float, scores: np.ndarray,
+) -> np.ndarray:
+    """Reuse ordinary scores when representable, otherwise scale by the maximum."""
+    positive = weights > 0
+    if power == 0 or np.all(np.isinf(distances)):
+        maximum = np.max(weights, initial=0)
+        if maximum > np.finfo(float).max / max(1, weights.size):
+            return weights / maximum
+        return scores
+
+    eligible = positive & (distances > 0)
+    active = scores[eligible]
+    if not active.size:
+        return scores
+    if np.all(active >= np.finfo(float).tiny) and np.max(active) < (
+        np.finfo(float).max / active.size
+    ):
+        return scores
+    stable = np.zeros_like(weights)
+    infinite = eligible & np.isinf(distances)
+    if np.any(infinite):
+        stable[infinite] = weights[infinite] / np.max(weights[infinite])
+        return stable
+
+    finite_distances = distances[eligible]
+    largest = np.max(finite_distances)
+    log_ratio = np.log(finite_distances) - np.log(largest)
+    near_max = finite_distances >= largest * 0.5
+    log_ratio[near_max] = np.log1p((finite_distances[near_max] - largest) / largest)
+    with np.errstate(over="ignore", under="ignore"):
+        log_scores = np.log(weights[eligible]) + power * log_ratio
+        stable[eligible] = np.exp(log_scores - np.max(log_scores))
+    return stable
+
+
+def distance_selection_scores(weights: np.ndarray, distances: np.ndarray, power: float) -> np.ndarray:
+    """Score candidates proportionally to weight times distance to the given power."""
+    weights = np.asarray(weights, dtype=float)
+    distances = np.asarray(distances, dtype=float)
+    power = validate_distance_power(power)
+    raw_scores = _distance_scores(weights, distances, power)
+    return _stable_distance_scores(weights, distances, power, raw_scores)
 
 
 def select_u_indices(
@@ -151,7 +204,7 @@ def select_u_indices(
             break
         avail_arr = np.asarray(available, dtype=int)
 
-        scores = _distance_scores(weights[avail_arr], nearest[avail_arr], distance_power)
+        scores = distance_selection_scores(weights[avail_arr], nearest[avail_arr], distance_power)
 
         if method == "fps":
             best_pos = int(np.argmax(scores))
@@ -272,11 +325,14 @@ class BaseSampler(ABC):
         data["weight"] = prepared.weights
         if initial_nearest is not None:
             data["dist_to_labeled"] = initial_nearest
-            data["weighted_score"] = _distance_scores(
-                prepared.weights if effective_weights is None else effective_weights,
-                initial_nearest,
-                distance_power,
+            score_weights = prepared.weights if effective_weights is None else effective_weights
+            raw_scores = _distance_scores(score_weights, initial_nearest, distance_power)
+            data["weighted_score"] = raw_scores
+            stable_scores = _stable_distance_scores(
+                score_weights, initial_nearest, distance_power, raw_scores
             )
+            if stable_scores is not raw_scores:
+                data["relative_weighted_score"] = stable_scores
         if extra_columns:
             for col, vals in extra_columns.items():
                 data[col] = vals

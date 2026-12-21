@@ -181,7 +181,7 @@ def run_chain(plan, matrix, initial, chain_index, root, store, evaluator):
             reason = "energy_stagnation"
             break
     summary = {
-        "status": "completed",
+        "status": "no_valid_initial_state" if current_energy is None else "completed",
         "matrix_id": matrix["matrix_id"],
         "chain_index": chain_index,
         "seed": seed,

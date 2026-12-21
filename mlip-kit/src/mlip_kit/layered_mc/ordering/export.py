@@ -121,10 +121,14 @@ def export_results(plan, root, stores, chains):
     write_csv(root / "all_joint_records.csv", all_joint)
     write_csv(root / "diagnostics.csv", diagnostics)
     write_json(root / "top_structures.json", representatives[: plan["options"]["top_k"]])
-    result = {
-        "status": "partial_failure"
-        if any(row.get("status") == "failed" for row in chains)
-        else "completed",
+    if any(row.get("status") == "failed" for row in chains):
+        status = "partial_failure"
+    elif not representatives:
+        status = "no_valid_candidates"
+    else:
+        status = "completed"
+    return {
+        "status": status,
         "plan_id": plan["plan_id"],
         "joint_count": len(all_joint),
         "representative_count": len(representatives),
@@ -136,5 +140,3 @@ def export_results(plan, root, stores, chains):
         "ranking_meaning": "minimum observed Na companion for each TM ordering; no cross-H deduplication",
         "converged": None,
     }
-    write_json(root / "result.json", result)
-    return result

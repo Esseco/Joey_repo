@@ -61,6 +61,8 @@ result = analyze_diffusion_uncertainty(
 
 每一步选择 `weight * distance ** distance_power` 最大的候选。距离取到已有参考和本批已选点的最近欧氏距离，每次选点后更新。没有参考时先按权重选。
 
+当原始分数或总和超出浮点范围时，`mlip_kit.al.samplers.base.distance_selection_scores` 按比例缩放后再排序或归一化。此时表中的 `relative_weighted_score` 用于比较同一轮的相对大小，`weighted_score` 保留原始量纲，可能上溢或下溢。
+
 ```python
 from mlip_kit.al import FPSSampler, KMeansPlusPlusSampler
 
@@ -251,3 +253,5 @@ mlip-qbc evaluate dft.extxyz --models mace,orb --output predictions --report eva
 `mlip_kit.layered_mc` 提供 `LayeredOxide_MCOrderingClass`、Na/Vac 精确占位快照以及独立 TM 排序的 plan、prepare、run 接口。安装可选依赖 `layered-mc`，按模型选择 MACE 或 CHGNet。自动枚举超胞还需要 icet，也可显式提供矩阵。
 
 通用 `MCGenerator`、层状搜索、独立排序共用 Metropolis 接受函数。层状搜索沿用主模型每原子能差和原有玻尔兹曼常数，独立排序将每原子能差乘以原子数后接受或拒绝。两条路径的温度与能量约定不能直接互换。项目负责历史范围、持久化和调度。
+
+独立排序要求 H 的前两行第三列为零，且第三行第三列为正。没有合格候选时返回 `no_valid_candidates`。若导出中断，用同一计划与模型重新调用 `run_ordering_search` 可恢复导出。仍在运行或状态不明的占位需先核实并按原流程处理。

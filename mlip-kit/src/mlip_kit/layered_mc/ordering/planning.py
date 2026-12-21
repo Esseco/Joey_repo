@@ -23,6 +23,8 @@ def normalize_H(value):
         or not np.equal(array, np.rint(array)).all()
     ):
         raise ValueError("H must be an integer 2x2 or 3x3 matrix")
+    if array[0, 2] or array[1, 2] or array[2, 2] <= 0:
+        raise ValueError("H must preserve the basal plane and have a positive c repeat")
     determinant = int(round(np.linalg.det(array)))
     if determinant <= 0:
         raise ValueError("H must have a positive determinant")
