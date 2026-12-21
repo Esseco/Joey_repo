@@ -19,6 +19,7 @@ from .mlip_features.base import BaseFeaturizer, FeatureSet, get_element_order
 from .generators.base import BaseGenerator, ensure_atoms_list
 from .qbc.committee import CommitteeEvaluator
 from .samplers.base import BaseSampler, SelectionResult, nearest_distances
+from .samplers.fps import FPSSampler
 from .samplers.kmeans_pp import KMeansPlusPlusSampler
 from .feature_weights.base import WeightFunction, WeightOutput
 from .feature_weights.builtin import UniformWeight
@@ -65,6 +66,8 @@ class SamplingBatch:
     max_count: int | None = None
     min_weight: float | None = None
     min_reference_distance: float | None = None
+    min_force_std_mev_a: float | None = None
+    force_metric: str = "force_std_mean"
 
     def __post_init__(self) -> None:
         for name, count in (("min_count", self.min_count), ("max_count", self.max_count)):
@@ -72,9 +75,15 @@ class SamplingBatch:
                 raise ValueError(f"{name} must be a non-negative integer")
         if self.min_count is not None and self.max_count is not None and self.min_count > self.max_count:
             raise ValueError("min_count cannot exceed max_count")
-        thresholds = (("min_weight", self.min_weight), ("min_reference_distance", self.min_reference_distance))
+        if self.force_metric not in ("force_std_mean", "force_std_max"):
+            raise ValueError("force_metric must be force_std_mean or force_std_max")
+        thresholds = (
+            ("min_weight", self.min_weight),
+            ("min_reference_distance", self.min_reference_distance),
+            ("min_force_std_mev_a", self.min_force_std_mev_a),
+        )
         for name, value in thresholds:
-            if value is not None and (not isfinite(value) or value < 0):
+            if value is not None and (isinstance(value, bool) or not isfinite(value) or value < 0):
                 raise ValueError(f"{name} must be finite and non-negative")
 
 
@@ -87,6 +96,7 @@ class SamplingBatchOutput:
     stop_reason: str
     trigger_id: str | None = None
     trigger_weight: float | None = None
+    trigger_force_std_mev_a: float | None = None
 
 
 @dataclass
@@ -229,12 +239,26 @@ class ActiveLearningPipeline:
                 }
             limit = batch.max_count if batch.max_count is not None else len(eligible)
             trigger_id = None
+            stop_reason = "exhausted"
+            force_mev = None
+            if batch.min_force_std_mev_a is not None and eligible and limit:
+                metric = batch.force_metric
+                if qbc_df is None or metric not in qbc_df or not qbc_df.index.is_unique:
+                    raise ValueError(f"Force stopping requires QBC {metric} with unique IDs")
+                values = qbc_df[metric].reindex(list(eligible)).astype(float) * 1000
+                if not np.isfinite(values).all() or (values < 0).any():
+                    raise ValueError(f"Missing or invalid QBC {metric} for eligible candidates")
+                force_mev = values.to_dict()
 
             def stop_before(sid: str, n_accepted: int) -> bool:
-                nonlocal trigger_id
-                if batch.min_weight is None or n_accepted < (batch.min_count or 0):
+                nonlocal trigger_id, stop_reason
+                if n_accepted < (batch.min_count or 0):
                     return False
-                if weight_by_id[sid] >= batch.min_weight:
+                if force_mev is not None and force_mev[sid] < batch.min_force_std_mev_a:
+                    stop_reason = "min_force_std_mev_a"
+                elif batch.min_weight is not None and weight_by_id[sid] < batch.min_weight:
+                    stop_reason = "min_weight"
+                else:
                     return False
                 trigger_id = sid
                 return True
@@ -242,17 +266,16 @@ class ActiveLearningPipeline:
             selected_ids: list[str] = []
             if eligible and limit:
                 sampler_kwargs: dict[str, Any] = {}
-                is_kmeans = isinstance(batch.sampler, KMeansPlusPlusSampler)
-                if is_kmeans:
-                    if batch.sampler.qbc_thresholds_mev is not None:
-                        sampler_kwargs["qbc_df"] = qbc_df
-                    if batch.min_weight is not None:
-                        sampler_kwargs["stop_before"] = stop_before
+                if isinstance(batch.sampler, KMeansPlusPlusSampler) and batch.sampler.qbc_thresholds_mev is not None:
+                    sampler_kwargs["qbc_df"] = qbc_df
+                has_stop = batch.min_weight is not None or force_mev is not None
+                if has_stop and isinstance(batch.sampler, (FPSSampler, KMeansPlusPlusSampler)):
+                    sampler_kwargs["stop_before"] = stop_before
                 selection = batch.sampler.select(
                     eligible, labeled=references, weights=weights, n_select=limit, **sampler_kwargs,
                 )
                 selected_ids = selection.selected_ids
-                if not is_kmeans and batch.min_weight is not None:
+                if has_stop and "stop_before" not in sampler_kwargs:
                     for index, sid in enumerate(selected_ids):
                         if stop_before(sid, index):
                             selected_ids = selected_ids[:index]
@@ -260,14 +283,12 @@ class ActiveLearningPipeline:
 
             for sid in selected_ids:
                 references[f"labeled_{len(references):05d}"] = remaining.pop(sid)
-            stop_reason = "exhausted"
-            if trigger_id is not None:
-                stop_reason = "min_weight"
-            elif len(selected_ids) == batch.max_count:
+            if trigger_id is None and len(selected_ids) == batch.max_count:
                 stop_reason = "max_count"
             outputs.append(SamplingBatchOutput(
                 selected_ids, [pool[sid] for sid in selected_ids], stop_reason,
                 trigger_id, weight_by_id[trigger_id] if trigger_id is not None else None,
+                force_mev[trigger_id] if force_mev is not None and trigger_id is not None else None,
             ))
 
         return BatchedPipelineOutput(outputs, list(remaining))

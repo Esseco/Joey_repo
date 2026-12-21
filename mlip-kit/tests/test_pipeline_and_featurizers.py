@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
+import pandas as pd
 import pytest
 from ase import Atoms
 from ase.build import bulk
@@ -224,3 +225,60 @@ def test_batched_direct_can_filter_by_previous_picks_without_removing_filtered_p
 
     assert [batch.selected_ids for batch in result.batches] == [["first"], ["middle"], ["near-first"]]
     assert result.batches[1].stop_reason == "exhausted"
+
+
+@pytest.mark.parametrize("sampler", [FPSSampler(), KMeansPlusPlusSampler(mode="fps")])
+def test_force_stop_checks_next_nominee_after_minimum(sampler):
+    class Committee:
+        def evaluate_batch(self, atoms, *, ids, **kwargs):
+            return pd.DataFrame({
+                "force_std_mean": [0.001, 0.010, 0.009, 0.050],
+                "force_std_max": [0.020, 0.020, 0.015, 0.060],
+            }, index=ids).iloc[::-1]
+
+    pipeline = ActiveLearningPipeline(
+        featurizer=_SimplePositionFeaturizer(), qbc_evaluator=Committee(),
+    )
+    atoms = [_candidate(k, x) for k, x in zip("abcd", (0, 10, 5, 1))]
+    result = pipeline.run_batched(atoms, batches=[
+        SamplingBatch(sampler, min_count=1, min_force_std_mev_a=10),
+        SamplingBatch(sampler, min_force_std_mev_a=10, force_metric="force_std_max"),
+    ])
+    first, second = result.batches
+    assert first.selected_ids == ["a", "b"]
+    assert first.stop_reason == "min_force_std_mev_a"
+    assert first.trigger_id == "c"
+    assert first.trigger_force_std_mev_a == pytest.approx(9)
+    assert first.trigger_weight == 1
+    assert second.selected_ids == ["c", "d"]
+    assert second.stop_reason == "exhausted"
+
+
+def test_force_stop_requires_raw_uncertainty():
+    sampler = FPSSampler()
+    pipeline = ActiveLearningPipeline(featurizer=_SimplePositionFeaturizer())
+    with pytest.raises(ValueError, match="force_std_mean"):
+        pipeline.run_batched([_candidate("a", 0)], batches=[
+            SamplingBatch(sampler, min_force_std_mev_a=10),
+        ])
+    for value in (-1, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="min_force_std_mev_a"):
+            SamplingBatch(sampler, min_force_std_mev_a=value)
+
+
+def test_fps_callback_stops_during_selection_after_100():
+    pool = {str(i): [i] for i in range(105)}
+    force = {str(i): 1 if i < 100 else 10 if i == 100 else 9 for i in range(105)}
+    calls = []
+
+    def stop(sid, count):
+        calls.append(sid)
+        return count >= 100 and force[sid] < 10
+
+    result = FPSSampler(distance_power=0).select(
+        pool, weights={k: 105 - int(k) for k in pool}, n_select=None, stop_before=stop,
+    )
+    assert result.selected_ids == list(pool)[:101]
+    assert calls == list(pool)[:102]
+    assert result.extra["trigger_id"] == "101"
+    assert not result.all_weights_df.loc["101", "selected"]

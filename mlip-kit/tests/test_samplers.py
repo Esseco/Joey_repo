@@ -84,3 +84,71 @@ def test_invalid_pinned_raises() -> None:
     pool = _make_pool(5, 2)
     with pytest.raises(KeyError):
         FPSSampler().select(pool, pinned=["missing_id"], n_select=2)
+
+
+@pytest.mark.parametrize("factory", [FPSSampler, lambda **kw: KMeansPlusPlusSampler(mode="fps", **kw)])
+def test_weight_fps_distance_power(factory):
+    pool = {"near": np.array([0.2]), "far": np.array([0.6]), "dup": np.array([0.0])}
+    kwargs = dict(labeled={"ref": np.zeros(1)}, weights={"near": 0.9, "far": 0.2, "dup": 1.0})
+
+    def pick(**options):
+        return factory(**options).select(pool, n_select=1, **kwargs).selected_ids
+
+    assert pick() == pick(distance_power=2) == ["far"]
+    assert pick(distance_power=1) == pick(distance_power=0.5) == ["near"]
+    assert pick(distance_power=0) == ["dup"]
+    for power in (0, 0.5, 1, 2):
+        result = factory(distance_power=power).select(pool, n_select=1, **kwargs)
+        scores = result.all_weights_df["weighted_score"]
+        assert scores["near"] == pytest.approx(0.9 * 0.2**power)
+        assert scores["dup"] == (1.0 if power == 0 else 0.0)
+        assert scores.idxmax() == result.selected_ids[0]
+    # The first pick creates a reference for the remaining candidates.
+    assert factory(distance_power=1).select(
+        pool, weights=kwargs["weights"], n_select=2
+    ).selected_ids == ["dup", "near"]
+
+
+@pytest.mark.parametrize("power", [-1, np.nan, np.inf, True, "1"])
+def test_weight_fps_invalid_distance_power(power):
+    for sampler in (FPSSampler, KMeansPlusPlusSampler):
+        with pytest.raises(ValueError, match="distance_power"):
+            sampler(distance_power=power)
+
+
+@pytest.mark.parametrize("distances", [(2.0, 3.0), (0.2, 0.3)])
+def test_extreme_distance_power_preserves_fps_and_probabilities(distances):
+    pool = {name: np.array([distance]) for name, distance in zip(("near", "far"), distances)}
+    kwargs = dict(labeled={"ref": np.zeros(1)}, n_select=1)
+    fps = FPSSampler(distance_power=1024).select(pool, **kwargs)
+    assert fps.selected_ids == ["far"]
+    assert fps.all_weights_df["relative_weighted_score"].idxmax() == "far"
+    for seed in range(5):
+        sampler = KMeansPlusPlusSampler(mode="probabilistic", random_state=seed, distance_power=1024)
+        assert sampler.select(pool, **kwargs).selected_ids == ["far"]
+
+
+def test_distance_selection_scores_for_integer_inputs():
+    from mlip_kit.al.samplers.base import distance_selection_scores
+
+    scores = distance_selection_scores(np.array([1, 1]), np.array([2, 3]), 1024)
+    assert np.all(np.isfinite(scores)) and scores[1] > scores[0]
+    with pytest.raises(ValueError, match="distance_power"):
+        distance_selection_scores(np.ones(2), np.ones(2), -1)
+
+
+def test_weight_sum_at_rounding_boundary_is_finite():
+    from mlip_kit.al.samplers.base import distance_selection_scores
+
+    weights = np.full(3, np.finfo(float).max / 3)
+    scores = distance_selection_scores(weights, np.ones(3), 0)
+    assert np.isfinite(scores.sum())
+    np.testing.assert_allclose(scores / scores.sum(), np.full(3, 1 / 3))
+
+
+def test_probabilistic_distance_power_handles_overflowing_weight_sum():
+    pool = {"zero": np.array([0.0]), "a": np.array([1.0]), "b": np.array([2.0])}
+    weights = {"zero": 0.0, "a": 1.0e308, "b": 1.0e308}
+    for seed in range(5):
+        sampler = KMeansPlusPlusSampler(mode="probabilistic", random_state=seed, distance_power=0)
+        assert sampler.select(pool, weights=weights, n_select=1).selected_ids != ["zero"]

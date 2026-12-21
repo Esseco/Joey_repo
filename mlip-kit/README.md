@@ -57,6 +57,58 @@ result = analyze_diffusion_uncertainty(
 - `diffusion_variance_cm4_s2` 是自扩散系数后验样本的二阶中心矩，单位为 (cm²/s)²，可和已有的 95% 可信区间一起读取。若扩散估计未解析，该字段为 `None`。后验以选定拟合窗和 kinisi 协方差模型为条件。
 - 筛选时启用 `uncertainty_on_stop=True` 后，接受的生产检查会把完整结果写入检查报告，根目录的 `summary.csv` 记录 D 方差。
 
+## Weight FPS
+
+每一步选择 `weight * distance ** distance_power` 最大的候选。距离取到已有参考和本批已选点的最近欧氏距离，每次选点后更新。没有参考时先按权重选。
+
+当原始分数或总和超出浮点范围时，`mlip_kit.al.samplers.base.distance_selection_scores` 按比例缩放后再排序或归一化。此时表中的 `relative_weighted_score` 用于比较同一轮的相对大小，`weighted_score` 保留原始量纲，可能上溢或下溢。
+
+```python
+from mlip_kit.al import FPSSampler, KMeansPlusPlusSampler
+
+sampler = FPSSampler(distance_power=1.0)
+result = sampler.select(
+    {"near": [0.2], "far": [0.6]}, labeled={"ref": [0.0]},
+    weights={"near": 0.9, "far": 0.2}, n_select=1,
+)
+# 需要 QBC 门槛时使用相同的确定性评分
+sampler_qbc = KMeansPlusPlusSampler(
+    mode="fps", distance_power=1.0, qbc_thresholds_mev=(3, 30)
+)
+```
+
+权重由调用方提供，省略时均为 1。默认距离指数为 2，接受有限非负数。减小指数可减弱距离对排序的影响，0 表示仅按权重排序，包括距离为零的候选。上例指数为 1 时选 near，改为 2 时选 far。`result.all_weights_df["weighted_score"]` 记录相对初始参考集的得分，后续各步会重新计算距离。
+
+### 至少采 100 帧，再按力不确定性停止
+
+```python
+from mlip_kit.al import FPSSampler, SamplingBatch
+
+batch = SamplingBatch(
+    FPSSampler(distance_power=0.5),
+    min_count=100,
+    min_force_std_mev_a=10,
+    force_metric="force_std_mean",  # 也可用 force_std_max
+)
+result = pipeline.run_batched(structures=candidates, batches=[batch])
+first = result.batches[0]
+print(first.stop_reason, first.trigger_id, first.trigger_force_std_mev_a)
+```
+
+给 pipeline 配置 `qbc_evaluator`。排序仍用自定义权重，停止使用原始力分歧（eV/Å 转 meV/Å）。
+前 100 帧不检查停止阈值。之后下一提名低于 10 就停，等于 10 继续。触发帧留给后续批次。
+未设 `max_count` 时最多采到候选耗尽。候选不足时不补齐。提名顺序不保证力分歧递减，剩余池可能仍有高分歧帧。
+同时指定 `min_weight` 时，任一条件触发即停。KMeans++ 的 QBC 预筛会先限制候选资格。
+
+已有逐帧数据时可直接传入停止函数。这里 `sigma` 按字符串 ID 存储原始 eV/Å 值。
+
+```python
+result = FPSSampler(distance_power=0.5).select(
+    features, weights=weights, n_select=None,
+    stop_before=lambda sid, count: count >= 100 and sigma[sid] < 0.010,
+)
+```
+
 ## 分批采样
 
 ```python
@@ -195,3 +247,11 @@ mlip-qbc evaluate dft.extxyz --models mace,orb --output predictions --report eva
 | EqV2、eSEN | 这两份旧 OMat checkpoint 通过官方 FairChem 1.x OCPCalculator。候选是 FairChem 1.10、Torch 2.4.1 和同一 Torch/CUDA ABI 的 PyG 扩展。组合需在目标主机验证。 |
 
 迁移时将 `weights_root` 和解释器路径替换成目标主机现有路径。CUDA wheel 必须匹配驱动和 GPU 架构。先用 `doctor` 盘点，再用少量相同结构验收各模型的 Energy、Forces、Stress。
+
+## 层状材料 MC
+
+`mlip_kit.layered_mc` 提供 `LayeredOxide_MCOrderingClass`、Na/Vac 精确占位快照以及独立 TM 排序的 plan、prepare、run 接口。安装可选依赖 `layered-mc`，按模型选择 MACE 或 CHGNet。自动枚举超胞还需要 icet，也可显式提供矩阵。
+
+通用 `MCGenerator`、层状搜索、独立排序共用 Metropolis 接受函数。层状搜索沿用主模型每原子能差和原有玻尔兹曼常数，独立排序将每原子能差乘以原子数后接受或拒绝。两条路径的温度与能量约定不能直接互换。项目负责历史范围、持久化和调度。
+
+独立排序要求 H 的前两行第三列为零，且第三行第三列为正。没有合格候选时返回 `no_valid_candidates`。若导出中断，用同一计划与模型重新调用 `run_ordering_search` 可恢复导出。仍在运行或状态不明的占位需先核实并按原流程处理。

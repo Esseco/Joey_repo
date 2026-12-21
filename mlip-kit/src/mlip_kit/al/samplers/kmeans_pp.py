@@ -10,27 +10,29 @@ import pandas as pd
 
 from mlip_kit.al.feature_weights.base import WeightOutput
 
-from .base import BaseSampler, SelectionResult, select_u_indices
+from .base import BaseSampler, SelectionResult, select_u_indices, validate_distance_power
 
 _MODES = frozenset({"probabilistic", "fps"})
 
 
 class KMeansPlusPlusSampler(BaseSampler):
-    """Weighted k-means++ sampler.
+    """Weighted k-means++ sampler with p = distance_power (default 2).
 
-    - ``mode="probabilistic"``: samples each point with ``P(i) ∝ w_i * d_i^2``.
-    - ``mode="fps"``: deterministic ``argmax_i w_i * d_i^2``.
+    - ``mode="probabilistic"``: samples each point with ``P(i) ∝ w_i * d_i^p``.
+    - ``mode="fps"``: Weight FPS, deterministic ``argmax_i w_i * d_i^p``.
     """
 
     def __init__(
         self,
         *,
         mode: str = "probabilistic",
+        distance_power: float = 2.0,
         random_state: int | None = None,
         chunk_size: int = 512,
         qbc_thresholds_mev: tuple[float, float] | None = None,
     ) -> None:
         super().__init__(chunk_size=chunk_size)
+        self.distance_power = validate_distance_power(distance_power)
         if mode not in _MODES:
             raise ValueError(f"mode must be one of {sorted(_MODES)}, got {mode!r}")
         self.mode = mode
@@ -93,6 +95,7 @@ class KMeansPlusPlusSampler(BaseSampler):
             method=self.mode,
             rng=rng,
             chunk_size=self.chunk_size,
+            distance_power=self.distance_power,
             pinned_indices=prep.pinned_indices,
             eligible_indices=eligible_indices,
             stop_before=stop_at_index,
@@ -100,6 +103,7 @@ class KMeansPlusPlusSampler(BaseSampler):
         selected_ids = [prep.candidate_ids[i] for i in chosen_idx]
         pinned_ids = [prep.candidate_ids[i] for i in prep.pinned_indices]
         df = self._build_weights_df(
-            prep, chosen_idx, initial_nearest=initial_nearest, extra_columns=extra_columns
+            prep, chosen_idx, initial_nearest=initial_nearest, extra_columns=extra_columns,
+            distance_power=self.distance_power,
         )
         return SelectionResult(selected_ids=selected_ids, pinned_ids=pinned_ids, all_weights_df=df)

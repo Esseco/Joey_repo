@@ -92,6 +92,75 @@ def update_nearest(points: np.ndarray, nearest: np.ndarray, picked_idx: int) -> 
     np.minimum(nearest, dists, out=nearest)
 
 
+def validate_distance_power(power: float) -> float:
+    """Zero ranks by weight alone. Negative powers are undefined at duplicates."""
+    if isinstance(power, (bool, np.bool_)) or not isinstance(power, (int, float, np.integer, np.floating)):
+        raise ValueError("distance_power must be a finite non-negative number")
+    if not np.isfinite(power) or power < 0:
+        raise ValueError("distance_power must be a finite non-negative number")
+    return float(power)
+
+
+def _distance_scores(weights: np.ndarray, distances: np.ndarray, power: float) -> np.ndarray:
+    """Without references (infinite distance), rank by weight alone."""
+    if power == 0 or np.all(np.isinf(distances)):
+        return weights
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        powers = distances ** power
+        scores = np.multiply(weights, powers, out=np.zeros_like(weights), where=weights > 0)
+        # A small or large intermediate power can still yield a representable product.
+        extreme = (weights > 0) & (distances > 0) & (
+            (powers < np.finfo(float).tiny) | ~np.isfinite(powers)
+        )
+        scores[extreme] = np.exp(np.log(weights[extreme]) + power * np.log(distances[extreme]))
+        return scores
+
+
+def _stable_distance_scores(
+    weights: np.ndarray, distances: np.ndarray, power: float, scores: np.ndarray,
+) -> np.ndarray:
+    """Reuse ordinary scores when representable, otherwise scale by the maximum."""
+    positive = weights > 0
+    if power == 0 or np.all(np.isinf(distances)):
+        maximum = np.max(weights, initial=0)
+        if maximum >= np.finfo(float).max / max(1, weights.size):
+            return weights / maximum
+        return scores
+
+    eligible = positive & (distances > 0)
+    active = scores[eligible]
+    if not active.size:
+        return scores
+    if np.all(active >= np.finfo(float).tiny) and np.max(active) < (
+        np.finfo(float).max / active.size
+    ):
+        return scores
+    stable = np.zeros_like(weights)
+    infinite = eligible & np.isinf(distances)
+    if np.any(infinite):
+        stable[infinite] = weights[infinite] / np.max(weights[infinite])
+        return stable
+
+    finite_distances = distances[eligible]
+    largest = np.max(finite_distances)
+    log_ratio = np.log(finite_distances) - np.log(largest)
+    near_max = finite_distances >= largest * 0.5
+    log_ratio[near_max] = np.log1p((finite_distances[near_max] - largest) / largest)
+    with np.errstate(over="ignore", under="ignore"):
+        log_scores = np.log(weights[eligible]) + power * log_ratio
+        stable[eligible] = np.exp(log_scores - np.max(log_scores))
+    return stable
+
+
+def distance_selection_scores(weights: np.ndarray, distances: np.ndarray, power: float) -> np.ndarray:
+    """Score candidates proportionally to weight times distance to the given power."""
+    weights = np.asarray(weights, dtype=float)
+    distances = np.asarray(distances, dtype=float)
+    power = validate_distance_power(power)
+    raw_scores = _distance_scores(weights, distances, power)
+    return _stable_distance_scores(weights, distances, power, raw_scores)
+
+
 def select_u_indices(
     points: np.ndarray,
     weights: np.ndarray,
@@ -99,6 +168,7 @@ def select_u_indices(
     n_select: int,
     *,
     method: str,
+    distance_power: float = 2.0,
     rng: np.random.Generator | None = None,
     chunk_size: int = 512,
     pinned_indices: Sequence[int] = (),
@@ -134,11 +204,7 @@ def select_u_indices(
             break
         avail_arr = np.asarray(available, dtype=int)
 
-        if np.all(np.isinf(nearest[avail_arr])):
-            # No reference points yet: pick highest-weight candidate (or random weighted).
-            scores = weights[avail_arr]
-        else:
-            scores = weights[avail_arr] * (nearest[avail_arr] ** 2)
+        scores = distance_selection_scores(weights[avail_arr], nearest[avail_arr], distance_power)
 
         if method == "fps":
             best_pos = int(np.argmax(scores))
@@ -239,6 +305,8 @@ class BaseSampler(ABC):
         selected_indices: Sequence[int],
         initial_nearest: np.ndarray | None = None,
         extra_columns: Mapping[str, np.ndarray] | None = None,
+        distance_power: float = 2.0,
+        effective_weights: np.ndarray | None = None,
     ) -> pd.DataFrame:
         n = len(prepared.candidate_ids)
         selected_flag = np.zeros(n, dtype=bool)
@@ -257,11 +325,14 @@ class BaseSampler(ABC):
         data["weight"] = prepared.weights
         if initial_nearest is not None:
             data["dist_to_labeled"] = initial_nearest
-            data["weighted_score"] = np.where(
-                np.isinf(initial_nearest),
-                prepared.weights,
-                prepared.weights * (initial_nearest**2),
+            score_weights = prepared.weights if effective_weights is None else effective_weights
+            raw_scores = _distance_scores(score_weights, initial_nearest, distance_power)
+            data["weighted_score"] = raw_scores
+            stable_scores = _stable_distance_scores(
+                score_weights, initial_nearest, distance_power, raw_scores
             )
+            if stable_scores is not raw_scores:
+                data["relative_weighted_score"] = stable_scores
         if extra_columns:
             for col, vals in extra_columns.items():
                 data[col] = vals
