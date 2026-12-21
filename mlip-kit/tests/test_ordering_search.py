@@ -95,3 +95,30 @@ def test_ordering_export_interruption_resumes_without_restarting_search(prepared
     assert api.run_ordering_search(prepared, evaluator=evaluate)["status"] == "completed"
     assert len(calls) == 1
     assert api.inspect_ordering_search(prepared)["representative_count"] == 1
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_published_structure_corruption_is_not_recertified(prepared, remove):
+    def evaluate(structure, context):
+        return dict(energy_per_atom=-1.0, structure=structure, converged=True, phase="O1")
+
+    api.run_ordering_search(prepared, evaluator=evaluate)
+    manifest = prepared / "result_manifest.json"
+    before = manifest.read_bytes()
+    structure = next(prepared.glob("matrices/*/structures/*.vasp"))
+    if remove:
+        structure.unlink()
+    else:
+        structure.write_text("damaged", encoding="utf-8")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        api.run_ordering_search(prepared, evaluator=evaluate)
+    assert manifest.read_bytes() == before
+
+
+def test_failed_claim_requires_reconciliation_before_empty_result(prepared):
+    def fail(structure, context):
+        raise RuntimeError("expected evaluator failure")
+
+    for _ in range(2):
+        assert api.run_ordering_search(prepared, evaluator=fail)["status"] == "partial_failure"
+    assert api.inspect_ordering_search(prepared)["status"] == "partial_failure"

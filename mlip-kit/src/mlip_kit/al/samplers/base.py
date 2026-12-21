@@ -123,7 +123,7 @@ def _stable_distance_scores(
     positive = weights > 0
     if power == 0 or np.all(np.isinf(distances)):
         maximum = np.max(weights, initial=0)
-        if maximum > np.finfo(float).max / max(1, weights.size):
+        if maximum >= np.finfo(float).max / max(1, weights.size):
             return weights / maximum
         return scores
 

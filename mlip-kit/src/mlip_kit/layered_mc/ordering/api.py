@@ -160,18 +160,22 @@ def run_ordering_search(directory, *, evaluator=None, evaluator_factory=None):
         result_path = root / "result.json"
         chain_checkpoint = root / "search_summary.json"
         if result_path.exists():
-            try:
+            if (root / "result_manifest.json").exists():
+                # A published checksum failure is not an interrupted export.
                 saved = inspect_ordering_search(root, expected_plan_id=plan["plan_id"])
-            except (FileNotFoundError, ValueError, KeyError, TypeError):
-                # An older publisher could leave result.json ahead of its manifest.
-                result_path.unlink()
-            else:
                 if saved["status"] in {"completed", "no_valid_candidates"} and (
                     saved["status"] != "completed" or saved["representative_count"] > 0
                 ):
                     chain_checkpoint.unlink(missing_ok=True)
                     return saved
-                result_path.unlink()
+            else:
+                # Older publishers could write the result before the manifest.
+                saved = json.loads(result_path.read_text(encoding="utf-8"))
+                if saved.get("plan_id") != plan["plan_id"] or saved.get(
+                    "model_binding", model_binding
+                ) != model_binding:
+                    raise ValueError("Incomplete result identity/model binding mismatch")
+            result_path.unlink()
         local = threading.local()
 
         def worker(matrix, initial, index):
@@ -278,7 +282,8 @@ def inspect_ordering_search(directory, *, expected_plan_id=None):
                 if not row.get("structure_path"):
                     continue
                 structure = (root / row["structure_path"]).resolve()
-                if not structure.is_relative_to(root) or not structure.is_file():
+                if (not structure.is_relative_to(root) or not structure.is_file()
+                        or structure.relative_to(root).as_posix() not in manifest["files"]):
                     raise ValueError("Missing/outside returned structure: " + row["structure_path"])
     return {
         **result,

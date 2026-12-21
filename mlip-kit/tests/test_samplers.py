@@ -137,6 +137,15 @@ def test_distance_selection_scores_for_integer_inputs():
         distance_selection_scores(np.ones(2), np.ones(2), -1)
 
 
+def test_weight_sum_at_rounding_boundary_is_finite():
+    from mlip_kit.al.samplers.base import distance_selection_scores
+
+    weights = np.full(3, np.finfo(float).max / 3)
+    scores = distance_selection_scores(weights, np.ones(3), 0)
+    assert np.isfinite(scores.sum())
+    np.testing.assert_allclose(scores / scores.sum(), np.full(3, 1 / 3))
+
+
 def test_probabilistic_distance_power_handles_overflowing_weight_sum():
     pool = {"zero": np.array([0.0]), "a": np.array([1.0]), "b": np.array([2.0])}
     weights = {"zero": 0.0, "a": 1.0e308, "b": 1.0e308}

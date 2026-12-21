@@ -94,8 +94,6 @@ def run_chain(plan, matrix, initial, chain_index, root, store, evaluator):
             check["energy_jump_triggered"] = bool(jumped)
             # Key provenance is retained separately from any serialized POSCAR ordering.
             path = directory / "structures" / f"{key}.vasp"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            decoded.to(filename=str(path), fmt="poscar")
             result = {
                 **observation,
                 "structure": final,

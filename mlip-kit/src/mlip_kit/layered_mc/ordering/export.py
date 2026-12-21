@@ -75,9 +75,14 @@ def export_results(plan, root, stores, chains):
                 "error": record["error"],
             }
             if observation.get("structure_path"):
-                row["structure_path"] = str(
-                    Path("matrices") / matrix["matrix_id"] / "structures" / f"{record['key']}.vasp"
-                )
+                from pymatgen.core import Structure
+
+                relative = Path("matrices") / matrix["matrix_id"] / "structures" / f"{record['key']}.vasp"
+                row["structure_path"] = relative.as_posix()
+                # The database is authoritative even after an interrupted export.
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                Structure.from_dict(observation["structure"]).to(filename=str(target), fmt="poscar")
             all_joint.append(row)
             if not observation.get("ranking_eligible"):
                 diagnostics.append(row)
@@ -121,7 +126,9 @@ def export_results(plan, root, stores, chains):
     write_csv(root / "all_joint_records.csv", all_joint)
     write_csv(root / "diagnostics.csv", diagnostics)
     write_json(root / "top_structures.json", representatives[: plan["options"]["top_k"]])
-    if any(row.get("status") == "failed" for row in chains):
+    if any(row.get("status") == "failed" for row in chains) or any(
+        row["record_status"] == "failed" for row in all_joint
+    ):
         status = "partial_failure"
     elif not representatives:
         status = "no_valid_candidates"
