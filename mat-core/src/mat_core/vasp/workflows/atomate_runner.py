@@ -232,6 +232,18 @@ def _validate(directory, stage):
     return run.final_structure
 
 
+def kpoint_generator_options(settings):
+    """Separate mesh centering from the numerical k-point settings."""
+    kpoints = dict(settings or {})
+    kwargs = {}
+    if "force_gamma" in kpoints:
+        force_gamma = kpoints.pop("force_gamma")
+        if type(force_gamma) is not bool:
+            raise ValueError("force_gamma must be a boolean")
+        kwargs["force_gamma"] = force_gamma
+    return {"user_kpoints_settings": kpoints, **kwargs}
+
+
 def _job(stage, structure, previous, config):
     if stage in ("dos", "band"):
         from monty.os.path import zpath
@@ -251,7 +263,7 @@ def _job(stage, structure, previous, config):
     run_options = config.get("run_vasp_kwargs", {}).get(stage, {})
     instance = maker(name=stage, input_set_generator=generator(
         user_incar_settings=config.get("incar_settings", {}).get(stage, {}),
-        user_kpoints_settings=config.get("kpoints_settings", {}).get(stage, {}),
+        **kpoint_generator_options(config.get("kpoints_settings", {}).get(stage)),
     ), stop_children_kwargs={"handle_unsuccessful": "error"}, **(
         {"run_vasp_kwargs": run_options} if run_options else {}
     ))
