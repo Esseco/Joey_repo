@@ -257,3 +257,35 @@ mlip-qbc evaluate dft.extxyz --models mace,orb --output predictions --report eva
 层状搜索在 `settings.json` 记录 `accept_energy=main_model_energy_total`，正常交换的轨迹同时报告 `delta_E_main_model_total`（eV）和 `delta_E_main_model_per_atom`（eV/atom）。旧版 `main_model_energy_per_atom` 的接受概率与新版不同。比较搜索效果时保留各自的版本与随机种子，勿混接新旧链。去重、弛豫和提前停止使这些搜索轨迹不能直接用作平衡系综样本。项目负责历史范围、持久化和调度。
 
 独立排序要求 H 的前两行第三列为零，且第三行第三列为正。没有合格候选时返回 `no_valid_candidates`。若导出中断，用同一计划与模型重新调用 `run_ordering_search` 可恢复导出。仍在运行或状态不明的占位需先核实并按原流程处理。
+
+## 固定 TM 的 Na 正则采样与副本交换
+
+`mlip_kit.layered_mc.equilibrium` 每个实例固定一个 TM 排布、堆垛、滑移方向和 Na 数。每个温度槽每步做一次提议。下例手工给定三个占位的整胞能量，单位 eV。
+
+~~~python
+from mlip_kit.layered_mc.equilibrium import NaSampler
+energies={(0,):0.,(1,):.02,(2,):.04}
+mc=NaSampler(3,(0,),[300,600,1200],energies.__getitem__,seed=42,exchange_every=5)
+for rows in mc.run(5000):
+    cold=rows[0]
+assert cold.step==5000 and mc.evaluations==3
+~~~
+
+接入 ASE 时，调用者提供去掉 Na 的周期 `host`、完整分数位点表 `scaled_sites`、已加载的单个 `calculator`、已占位编号 `initial` 及以下回调。每个工作进程在循环外加载一次计算器。所有温度轮流调用它。
+
+~~~python
+from mlip_kit.layered_mc.equilibrium import NaSampler, RelaxedNaModel
+model=RelaxedNaModel(host,scaled_sites,calculator,matches=matches,fmax=0.1,relax_cell=True)
+mc=NaSampler(model.n_sites,initial,[300,600,1200],model,allowed=allowed,
+             seed=21,exchange_every=10,max_evaluations=3000)
+for rows in mc.run(5000):
+    record(rows)
+~~~
+
+- `allowed(occupation)` 只检查静态占位约束，如模板中的互斥。非法提议保留原状态。默认 95% 在已占和未占位置各均匀取一个交换，5% 从全部等 Na 数子集均匀重排，后者可连接局部交换不连通的分支。全局提议概率可设为 0，但须单独检查遍历性。没有显式迁移时间或滑移势垒。
+- `matches(atoms, occupation)` 必须核实相、方向及 TM 骨架未改变。弛豫采用 LBFGS，默认变胞。输出原子按原宿主顺序后接位点编号递增的 Na。另检查各 Na 最近模板位点唯一且对应原位点，默认最大偏移 0.75 Å。需按体系验证投影和宿主整体平移影响。未收敛或非有限能量抛出异常并停止。可重复判定的排除态才返回 None。
+- 相同实例内，按排序后的完整 Na 占位缓存整胞能量或排除标记。初始结构、模型和回调不得在运行中改变。缓存仅在内存中，跨温度共用。可反复 `run(n)` 延续链，预算耗尽或出错停止。评估预算含初态，按整轮检查，不能使用首次未完成的半轮。另建实例用于独立随机种子及不同材料。
+- 标准弛豫从统一骨架开始。要检验路径依赖，可比较 `model.relax(target)` 与 `model.relax(target, parent=previous)` 的 valid、energy 和 steps。previous 必须是同一模型下调用者保留的已接受末态。后者继承晶胞、宿主和未动离子，新位点按继承晶胞映射。继承结果只用于对照，不写入平衡能量缓存。
+- `record` 由调用者提供，含拒绝和重复访问。每行的 `proposed, move, cached` 是本温度交换前的局部提议信息，`occupation, energy, walker` 是温度交换后的当前状态。相邻温度交替奇偶配对，设 `exchange_every=0` 可关。交换不调用计算器。固定温度统计按 slot，往返检查按 walker。
+- 先移除热化段，再用 `diagnose(chains, block=50)` 逐个分析能量、O/P 层 Na 数等关键观测量。行是同一温度的独立梯组，列是等间隔采样步。输出批均值近似 ESS、MCSE 和秩归一分裂及折叠 R-hat。每条链至少四个完整块，尾部不足一个块的部分舍去。应检查不同块长，常数序列无法证明混合。用 `PrecisionStop({"E": 0.0002, "O": 0.05})` 及 `rule.check(step, {"E": d_e, "O": d_o})` 可按多个观测量连续检查。此例 E 输入须预先转为 eV/TM，O 为 O 层 Na 数。规则默认各项 ESS ≥ 400、R-hat < 1.01 且连续三次满足精度，须由调用者在分段运行间显式启用。达步数或预算上限均不表示收敛。
+- `integrate(temperatures, mean_energies, log_states=...)` 接受升温有序的温度槽及匹配的平均整胞 eV，末槽必须是 `math.inf`，对应 β=0 的合法状态均匀参考。给定**同一支持集**的精确 ln Ω，梯形积分输出有限温度槽的构型 F（eV/胞）。如果额外的相或位点检查排除了部分合法模板，不能照用原模板计数。没有可靠计数时仅报告采样统计。需要另验积分网格、采样误差和尺寸效应。未计同一占位的多畸变分支、振动或磁熵。
