@@ -252,6 +252,8 @@ mlip-qbc evaluate dft.extxyz --models mace,orb --output predictions --report eva
 
 `mlip_kit.layered_mc` 提供 `LayeredOxide_MCOrderingClass`、Na/Vac 精确占位快照以及独立 TM 排序的 plan、prepare、run 接口。安装可选依赖 `layered-mc`，按模型选择 MACE 或 CHGNet。自动枚举超胞还需要 icet，也可显式提供矩阵。
 
-通用 `MCGenerator`、层状搜索、独立排序共用 Metropolis 接受函数。层状搜索沿用主模型每原子能差和原有玻尔兹曼常数，独立排序将每原子能差乘以原子数后接受或拒绝。两条路径的温度与能量约定不能直接互换。项目负责历史范围、持久化和调度。
+通用 `MCGenerator`、层状搜索、独立排序共用 Metropolis 接受函数，交换能差均以整个超胞的 eV 计。层状 Na 和 TM 交换要求新旧结构原子数相同，将主模型每原子能差乘以实际原子数（含所有元素，不计空位）。排序、早停阈值 `energy_tol` 和原有结构检查仍用 eV/atom。
+
+层状搜索在 `settings.json` 记录 `accept_energy=main_model_energy_total`，正常交换的轨迹同时报告 `delta_E_main_model_total`（eV）和 `delta_E_main_model_per_atom`（eV/atom）。旧版 `main_model_energy_per_atom` 的接受概率与新版不同。比较搜索效果时保留各自的版本与随机种子，勿混接新旧链。去重、弛豫和提前停止使这些搜索轨迹不能直接用作平衡系综样本。项目负责历史范围、持久化和调度。
 
 独立排序要求 H 的前两行第三列为零，且第三行第三列为正。没有合格候选时返回 `no_valid_candidates`。若导出中断，用同一计划与模型重新调用 `run_ordering_search` 可恢复导出。仍在运行或状态不明的占位需先核实并按原流程处理。

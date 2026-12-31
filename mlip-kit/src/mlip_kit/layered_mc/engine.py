@@ -47,7 +47,8 @@ class LayeredOxide_MCOrderingClass:
     Committee:
         - one main model performs relaxation
         - all models evaluate each relaxed structure
-        - MC acceptance, ranking and stopping use main-model energy per atom
+        - MC acceptance uses the main model's total supercell energy in eV
+        - ranking and stopping use main-model energy per atom
 
     Output:
         settings.json
@@ -63,6 +64,7 @@ class LayeredOxide_MCOrderingClass:
     """
 
     MC_ENERGY_BASIS = "main_model"
+    MC_ACCEPT_ENERGY = "main_model_energy_total"
 
     MODES = {
         "TM_MC_random",
@@ -385,7 +387,9 @@ class LayeredOxide_MCOrderingClass:
                 "device": self.device,
                 "mace_head": self.mace_head,
                 "mace_default_dtype": self.mace_default_dtype,
-                "accept_energy": "main_model_energy_per_atom",
+                "accept_energy": self.MC_ACCEPT_ENERGY,
+                "accept_energy_unit": "eV",
+                "energy_tol_unit": "eV/atom",
                 "trajectory_contains_structure": True,
                 "trajectory_contains_committee_info": True,
 
@@ -1202,9 +1206,20 @@ class LayeredOxide_MCOrderingClass:
     # ============================================================
 
     def _accept(self, trial_eval):
+        """Return the decision, probability and total swap energy in eV."""
+        n_atoms = self.current_eval.get("n_atoms")
+        trial_atoms = trial_eval.get("n_atoms")
+        if any(
+            isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n <= 0
+            for n in (n_atoms, trial_atoms)
+        ) or n_atoms != trial_atoms:
+            raise ValueError("invalid_or_mismatched_mc_atom_count")
         trial_energy = self._main_energy(trial_eval)
         current_energy = self._main_energy(self.current_eval)
-        dE = trial_energy - current_energy
+        # A swap conserves atom count. Compare the entire move with kBT.
+        dE = (trial_energy - current_energy) * int(n_atoms)
+        if not math.isfinite(dE):
+            raise ValueError("nonfinite_mc_swap_energy")
 
         accepted, probability = metropolis_accept(
             dE, self.temperature, random.random, kb=self.kb, exp=math.exp
@@ -1540,7 +1555,8 @@ class LayeredOxide_MCOrderingClass:
                     "structure_check": check,
                     "accepted": bool(accepted),
                     "accept_prob": float(prob),
-                    "delta_E_main_model_per_atom": float(dE),
+                    "delta_E_main_model_total": float(dE),
+                    "delta_E_main_model_per_atom": float(dE) / int(trial_eval["n_atoms"]),
                     "visited_count": int(len(self.visited)),
                     "trial_energy_mean_per_atom": float(
                         trial_eval["energy_mean_per_atom"]
